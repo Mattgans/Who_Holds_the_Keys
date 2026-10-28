@@ -1,0 +1,3 @@
+To add package: uv add "package-name"
+To sync: uv sync
+To run script: uv run "script.py"
