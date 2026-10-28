@@ -1,3 +1,6 @@
 To add package: uv add "package-name"
 To sync: uv sync
 To run script: uv run "script.py"
+
+Ollama needs to be manually installed
+Model also needs to be downloaded: Ollama pull qwen3.5:0.8b
