@@ -1,0 +1,119 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Light Demo</title>
+
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: Arial, sans-serif;
+      background: #171717;
+      color: white;
+    }
+
+    #light {
+      width: 180px;
+      height: 180px;
+      border-radius: 50%;
+      background: black;
+      border: 4px solid #444;
+      margin: 25px;
+      transition: all 0.3s;
+    }
+
+    #light.on {
+      background: #ffdf00;
+      box-shadow: 0 0 70px #ffdf00;
+    }
+
+    button {
+      padding: 14px 28px;
+      margin: 8px;
+      border: none;
+      border-radius: 8px;
+      font-size: 16px;
+      cursor: pointer;
+    }
+
+    .on-button { background: #ffdf00; }
+    .off-button { background: #444; color: white; }
+  </style>
+</head>
+
+<body>
+  <h1>Smart Home</h1>
+  <h2>Living Room Light</h2>
+
+  <div id="light"></div>
+  <h3 id="status">Connecting to API...</h3>
+
+  <button class="on-button" onclick="controlLight('on')">
+    Turn ON
+  </button>
+
+  <button class="off-button" onclick="controlLight('off')">
+    Turn OFF
+  </button>
+
+  <script>
+    // Use the same server that serves this webpage.
+    const API = window.location.origin;
+
+    async function updateLight() {
+      try {
+        const response = await fetch(`${API}/api/light`, {
+          cache: "no-store"
+        });
+
+        if (!response.ok) {
+          throw new Error(`API returned ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        document.getElementById("light")
+          .classList.toggle("on", data.on);
+
+        document.getElementById("status").textContent =
+          data.on ? "Light is ON" : "Light is OFF";
+
+      } catch (error) {
+        console.error("Could not update light:", error);
+        document.getElementById("status").textContent =
+          "Cannot connect to light API";
+      }
+    }
+
+    async function controlLight(action) {
+      try {
+        const response = await fetch(`${API}/light/${action}`, {
+          method: "POST"
+        });
+
+        if (!response.ok) {
+          throw new Error(`API returned ${response.status}`);
+        }
+
+        await updateLight();
+
+      } catch (error) {
+        console.error("Could not control light:", error);
+        document.getElementById("status").textContent =
+          "Failed to control light";
+      }
+    }
+
+    // Read the initial state and poll for changes from the AI agent.
+    updateLight();
+    setInterval(updateLight, 1000);
+  </script>
+</body>
+</html>

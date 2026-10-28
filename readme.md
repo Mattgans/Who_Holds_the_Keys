@@ -48,7 +48,7 @@ Keep Ollama running with the `qwen3.5:0.8b` model available.
 3. Start chatting, then ask "What time is it?":
 
    ```powershell
-   uv run python -X utf8 agent.py
+   uv run agent.py
    ```
 
 You can test the complete time-tool path without calling Ollama:
