@@ -1,15 +1,8 @@
-from fastapi import FastAPI
 from datetime import datetime
+from pathlib import Path
+
+from fastapi import FastAPI
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
-from fastapi import HTTPException
-
-app = FastAPI()
-
-from fastapi import FastAPI
-from datetime import datetime
-from pydantic import BaseModel
-from fastapi import HTTPException
 
 app = FastAPI()
 
@@ -27,7 +20,7 @@ def get_time():
 
 @app.get("/light")
 def get_light_page():
-    return FileResponse("pages/light.html")
+    return FileResponse(Path(__file__).resolve().parent / "pages" / "light.html")
 
 light_on = False
 

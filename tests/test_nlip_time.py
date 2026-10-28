@@ -11,6 +11,7 @@ from nlip_server.server import setup_server
 
 import agent
 from nlip_time_agent import TimeApplication
+import time_api
 from time_api import app as time_app
 
 
@@ -23,7 +24,7 @@ def time_service(transport):
     assert upstream.is_closed
 
 
-def call_tool(client):
+def call_tool(client, tool=agent.get_time):
     def forward(request):
         response = client.post(request.url.path, content=request.content,
                                headers={"content-type": "application/json"})
@@ -32,14 +33,43 @@ def call_tool(client):
     transport = httpx.MockTransport(forward)
     tool_client = httpx.Client(transport=transport, base_url="http://nlip.test")
     with patch("agent.httpx.Client", return_value=tool_client):
-        return agent.get_time()
+        return tool()
 
 
 class NLIPTimeTests(unittest.TestCase):
+    def setUp(self):
+        state = patch.object(time_api, "light_on", False)
+        state.start()
+        self.addCleanup(state.stop)
+
     def test_tool_reaches_existing_time_api_through_nlip(self):
         with time_service(httpx.ASGITransport(app=time_app)) as client:
             result = call_tool(client)
             self.assertTrue(result["message"].startswith("Current time is "))
+
+    def test_light_tools_share_state_through_nlip(self):
+        with time_service(httpx.ASGITransport(app=time_app)) as client:
+            self.assertIs(call_tool(client, agent.get_light)["on"], False)
+            self.assertIs(call_tool(client, agent.light_turn_on)["on"], True)
+            self.assertIs(call_tool(client, agent.get_light)["on"], True)
+            self.assertIs(time_api.light_on, True)
+            self.assertIs(call_tool(client, agent.light_turn_off)["on"], False)
+            self.assertIs(call_tool(client, agent.get_light)["on"], False)
+
+    def test_device_api_serves_light_page_without_adapter(self):
+        with TestClient(time_app) as client:
+            response = client.get("/light")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("text/html", response.headers["content-type"])
+            self.assertIn("Living Room Light", response.text)
+
+    def test_rest_controls_and_nlip_tools_share_light_state(self):
+        with TestClient(time_app) as device_client:
+            with time_service(httpx.ASGITransport(app=time_app)) as nlip_client:
+                self.assertIs(device_client.post("/light/on").json()["on"], True)
+                self.assertIs(call_tool(nlip_client, agent.get_light)["on"], True)
+                self.assertIs(call_tool(nlip_client, agent.light_turn_off)["on"], False)
+                self.assertIs(device_client.get("/api/light").json()["on"], False)
 
     def test_response_preserves_conversation_token(self):
         request = NLIP_Factory.create_json({"operation": "get_time"})
@@ -61,6 +91,26 @@ class NLIPTimeTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["format"], "error")
 
+    def test_invalid_operations_cannot_control_light(self):
+        def unexpected_request(request):
+            self.fail("Invalid requests must not reach the device API")
+
+        invalid_requests = [
+            {"operation": ["light_on"]},
+            {"operation": {"name": "light_on"}},
+            {"operation": "light_on", "path": "/light/off"},
+            {"operation": "POST /light/on"},
+            {},
+        ]
+        with time_service(httpx.MockTransport(unexpected_request)) as client:
+            for content in invalid_requests:
+                with self.subTest(content=content):
+                    request = NLIP_Factory.create_json(content)
+                    response = client.post("/nlip/", json=request.to_dict())
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json()["format"], "error")
+            self.assertIs(time_api.light_on, False)
+
     def test_malformed_envelope_is_rejected(self):
         with time_service(httpx.ASGITransport(app=time_app)) as client:
             response = client.post("/nlip/", json={"operation": "get_time"})
@@ -71,7 +121,7 @@ class NLIPTimeTests(unittest.TestCase):
             raise httpx.ConnectError("Connection refused", request=request)
 
         with time_service(httpx.MockTransport(unavailable)) as client:
-            with self.assertRaisesRegex(RuntimeError, "Time API is unavailable"):
+            with self.assertRaisesRegex(RuntimeError, "Device API is unavailable"):
                 call_tool(client)
 
     def test_upstream_http_failure_is_not_reported_as_time(self):
@@ -79,6 +129,26 @@ class NLIPTimeTests(unittest.TestCase):
         with time_service(transport) as client:
             with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
                 call_tool(client)
+
+    def test_failed_light_action_is_not_retried_or_reported_as_success(self):
+        calls = []
+
+        def fail_action(request):
+            calls.append((request.method, request.url.path))
+            return httpx.Response(503)
+
+        with time_service(httpx.MockTransport(fail_action)) as client:
+            with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+                call_tool(client, agent.light_turn_on)
+        self.assertEqual(calls, [("POST", "/light/on")])
+
+    def test_light_response_requires_boolean_state(self):
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(200, json={"on": "false", "message": "OK"})
+        )
+        with time_service(transport) as client:
+            with self.assertRaisesRegex(RuntimeError, "invalid light state"):
+                call_tool(client, agent.get_light)
 
     def test_invalid_upstream_response_is_not_reported_as_time(self):
         responses = [
@@ -89,7 +159,7 @@ class NLIPTimeTests(unittest.TestCase):
             with self.subTest(response=response.content):
                 transport = httpx.MockTransport(lambda request: response)
                 with time_service(transport) as client:
-                    with self.assertRaisesRegex(RuntimeError, "NLIP time service"):
+                    with self.assertRaisesRegex(RuntimeError, "NLIP service"):
                         call_tool(client)
 
 

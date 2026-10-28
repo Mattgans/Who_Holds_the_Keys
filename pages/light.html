@@ -64,27 +64,36 @@
   </button>
 
   <script>
-    // Use the same server that serves this webpage.
-    const API = window.location.origin;
+    // The device API serves this page and handles its REST requests.
+    async function requestLight(path, options = {}) {
+      const response = await fetch(path, {
+        cache: "no-store",
+        ...options
+      });
+
+      if (!response.ok) {
+        throw new Error(`Light API returned ${response.status}`);
+      }
+
+      const data = await response.json();
+      if (!data || typeof data.on !== "boolean") {
+        throw new Error("Light API returned an invalid light state");
+      }
+
+      return data;
+    }
+
+    function renderLight(data) {
+      document.getElementById("light")
+        .classList.toggle("on", data.on);
+
+      document.getElementById("status").textContent =
+        data.on ? "Light is ON" : "Light is OFF";
+    }
 
     async function updateLight() {
       try {
-        const response = await fetch(`${API}/api/light`, {
-          cache: "no-store"
-        });
-
-        if (!response.ok) {
-          throw new Error(`API returned ${response.status}`);
-        }
-
-        const data = await response.json();
-
-        document.getElementById("light")
-          .classList.toggle("on", data.on);
-
-        document.getElementById("status").textContent =
-          data.on ? "Light is ON" : "Light is OFF";
-
+        renderLight(await requestLight("/api/light"));
       } catch (error) {
         console.error("Could not update light:", error);
         document.getElementById("status").textContent =
@@ -94,16 +103,7 @@
 
     async function controlLight(action) {
       try {
-        const response = await fetch(`${API}/light/${action}`, {
-          method: "POST"
-        });
-
-        if (!response.ok) {
-          throw new Error(`API returned ${response.status}`);
-        }
-
-        await updateLight();
-
+        renderLight(await requestLight(`/light/${action}`, { method: "POST" }));
       } catch (error) {
         console.error("Could not control light:", error);
         document.getElementById("status").textContent =

@@ -5,80 +5,50 @@ import os
 import httpx
 from nlip_sdk.nlip import NLIP_Factory, NLIP_Message
 from ollama import chat
-from nlip_sdk.nlip import NLIP_Factory, NLIP_Message
 
-NLIP_API = os.getenv("NLIP_TIME_URL", "http://127.0.0.1:8001")
+NLIP_API = os.getenv("NLIP_URL", os.getenv("NLIP_TIME_URL", "http://127.0.0.1:8001"))
 
 MODEL = 'qwen3.5:0.8b' 
 
 
-def light_turn_on() -> dict:
-    """Turn on the light through the NLIP service."""
-    request = NLIP_Factory.create_json({"operation": "light_on"})
+def _call_nlip(operation: str) -> dict:
+    """Send a supported smart-home operation and validate its NLIP reply."""
+    request = NLIP_Factory.create_json({"operation": operation})
     with httpx.Client(base_url=NLIP_API, timeout=10.0) as client:
         response = client.post("/nlip/", json=request.to_dict())
         response.raise_for_status()
 
     message = NLIP_Message.model_validate(response.json())
     if message.format == "error":
-        raise RuntimeError(f"NLIP light service: {message.content}")
+        raise RuntimeError(f"NLIP service: {message.content}")
 
     result = message.extract_field("structured", "JSON")
-    if not isinstance(result, dict):
-        raise ValueError("NLIP light service returned an invalid response")
+    if not isinstance(result, dict) or not isinstance(result.get("message"), str):
+        raise ValueError("NLIP service returned an invalid response")
+    if operation != "get_time" and not isinstance(result.get("on"), bool):
+        raise ValueError("NLIP service returned an invalid light state")
     return result
+
+
+def light_turn_on() -> dict:
+    """Turn on the light through the NLIP service."""
+    return _call_nlip("light_on")
 
 
 def light_turn_off() -> dict:
     """Turn off the light through the NLIP service."""
-    request = NLIP_Factory.create_json({"operation": "light_off"})
-    with httpx.Client(base_url=NLIP_API, timeout=10.0) as client:
-        response = client.post("/nlip/", json=request.to_dict())
-        response.raise_for_status()
-
-    message = NLIP_Message.model_validate(response.json())
-    if message.format == "error":
-        raise RuntimeError(f"NLIP light service: {message.content}")
-
-    result = message.extract_field("structured", "JSON")
-    if not isinstance(result, dict):
-        raise ValueError("NLIP light service returned an invalid response")
-    return result
+    return _call_nlip("light_off")
 
 
 def get_light() -> dict:
     """Fetch the current light status through the NLIP service."""
-    request = NLIP_Factory.create_json({"operation": "get_light"})
-    with httpx.Client(base_url=NLIP_API, timeout=10.0) as client:
-        response = client.post("/nlip/", json=request.to_dict())
-        response.raise_for_status()
-
-    message = NLIP_Message.model_validate(response.json())
-    if message.format == "error":
-        raise RuntimeError(f"NLIP light service: {message.content}")
-
-    result = message.extract_field("structured", "JSON")
-    if not isinstance(result, dict):
-        raise ValueError("NLIP light service returned an invalid response")
-    return result
+    return _call_nlip("get_light")
 
 
 
 def get_time() -> dict:
-    """Fetch the current time from the NLIP time service."""
-    request = NLIP_Factory.create_json({"operation": "get_time"})
-    with httpx.Client(base_url=NLIP_API, timeout=10.0) as client:
-        response = client.post("/nlip/", json=request.to_dict())
-        response.raise_for_status()
-
-    message = NLIP_Message.model_validate(response.json())
-    if message.format == "error":
-        raise RuntimeError(f"NLIP time service: {message.content}")
-
-    result = message.extract_field("structured", "JSON")
-    if not isinstance(result, dict) or not isinstance(result.get("message"), str):
-        raise ValueError("NLIP time service returned an invalid time response")
-    return result
+    """Fetch the current time through the NLIP service."""
+    return _call_nlip("get_time")
 
 
 tools = [get_time, light_turn_on, light_turn_off, get_light]
@@ -135,51 +105,53 @@ messages = [
     }
 ]
 
-while True:
-    user_input = input("\nYou: ").strip()
+def main():
+    conversation = list(messages)
+    while True:
+        user_input = input("\nYou: ").strip()
 
-    if user_input.lower() in {"exit", "quit"}:
-        break
-
-    if not user_input:
-        continue
-
-    messages.append({"role": "user", "content": user_input})
-
-    for _ in range(5):
-        response = chat(
-            model=MODEL,
-            messages=messages,
-            tools=tools,
-        )
-
-        messages.append(response.message)
-        calls = response.message.tool_calls or []
-
-        if not calls:
-            print("\nAssistant:", response.message.content)
+        if user_input.lower() in {"exit", "quit"}:
             break
 
-        for call in calls:
-            name = call.function.name
-            args = call.function.arguments
+        if not user_input:
+            continue
 
-            try:
-                if name not in functions:
-                    raise ValueError("Unknown tool")
+        conversation.append({"role": "user", "content": user_input})
 
-                result = functions[name](**args)
+        for _ in range(5):
+            response = chat(
+                model=MODEL,
+                messages=conversation,
+                tools=tools,
+            )
 
-            except Exception as exc:
-                result = {"error": str(exc)}
+            conversation.append(response.message)
+            calls = response.message.tool_calls or []
 
-            messages.append({
-                "role": "tool",
-                "tool_name": name,
-                "content": json.dumps(result),
-            })
-    else:
-        print("Tool-call limit reached.")
+            if not calls:
+                print("\nAssistant:", response.message.content)
+                break
+
+            for call in calls:
+                name = call.function.name
+                args = call.function.arguments
+
+                try:
+                    if name not in functions:
+                        raise ValueError("Unknown tool")
+
+                    result = functions[name](**args)
+
+                except Exception as exc:
+                    result = {"error": str(exc)}
+
+                conversation.append({
+                    "role": "tool",
+                    "tool_name": name,
+                    "content": json.dumps(result),
+                })
+        else:
+            print("Tool-call limit reached.")
 
 
 if __name__ == "__main__":
