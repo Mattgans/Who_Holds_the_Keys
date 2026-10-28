@@ -88,6 +88,7 @@ The supported operations are explicitly mapped to device endpoints:
 | `get_light` | `GET /api/light` | `{"on": true/false, "message": "..."}` |
 | `light_on` | `POST /light/on` | `{"on": true, "message": "..."}` |
 | `light_off` | `POST /light/off` | `{"on": false, "message": "..."}` |
+| `show_camera` | `GET /cam` | `{"url": "http://.../cam?autostart=1", "message": "..."}` |
 
 Successful replies use the same structured JSON envelope with the device result
 as their content. Light states must be JSON booleans. Unsupported operations,
@@ -133,6 +134,26 @@ preview. **Stop camera** releases the camera, as does leaving the page.
 This shows the webcam of the person opening the page. Video stays in that
 browser; this endpoint does not upload, record, or broadcast it. Microphone
 access is disabled. No additional Python packages, Ollama, or NLIP are needed.
+
+To open the camera from the chatbot, keep the device API, NLIP adapter, and
+chatbot running, then ask **"Show me the camera feed"**. The `show_camera` tool
+checks `/cam` through NLIP, opens the returned URL in the chatbot computer's
+default browser, and prints the URL in the terminal. The page requests camera
+access automatically for this link. Allow the permission prompt to see video.
+If a browser cannot be opened automatically, open the printed URL yourself.
+Video appears in the browser; the terminal chatbot does not receive video frames.
+
+When the adapter connects to the device API through an internal address but
+the browser needs a different address, set the browser-facing base URL in the
+adapter's terminal before starting it:
+
+```powershell
+$env:DEVICE_PUBLIC_URL = "https://<device-api-host>"
+uv run nlip_time_agent.py
+```
+
+Without this setting, the camera URL uses the address the adapter used to reach
+the device API. Use a URL reachable from the computer running the chatbot.
 
 Browser camera access requires a secure context. HTTP on `localhost` or
 `127.0.0.1` works for local development; accessing `/cam` through a network IP

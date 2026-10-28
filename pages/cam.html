@@ -127,6 +127,10 @@
     startButton.addEventListener("click", startCamera);
     stopButton.addEventListener("click", stopCamera);
     window.addEventListener("pagehide", stopCamera);
+
+    if (new URLSearchParams(window.location.search).get("autostart") === "1") {
+      startCamera();
+    }
   </script>
 </body>
 </html>

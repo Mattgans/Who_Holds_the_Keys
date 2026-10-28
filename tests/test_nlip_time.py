@@ -16,10 +16,10 @@ from time_api import app as time_app
 
 
 @contextmanager
-def time_service(transport):
+def time_service(transport, public_url=None):
     upstream = httpx.AsyncClient(transport=transport, base_url="http://time.test")
     with patch("nlip_time_agent.httpx.AsyncClient", return_value=upstream):
-        with TestClient(setup_server(TimeApplication())) as client:
+        with TestClient(setup_server(TimeApplication(public_url=public_url))) as client:
             yield client
     assert upstream.is_closed
 
@@ -46,6 +46,61 @@ class NLIPTimeTests(unittest.TestCase):
         with time_service(httpx.ASGITransport(app=time_app)) as client:
             result = call_tool(client)
             self.assertTrue(result["message"].startswith("Current time is "))
+
+    def test_camera_tool_checks_page_through_nlip_and_opens_browser(self):
+        with time_service(httpx.ASGITransport(app=time_app)) as client:
+            with patch("agent.webbrowser.open", return_value=True) as open_browser:
+                result = call_tool(client, agent.show_camera)
+        self.assertEqual(result["url"], "http://time.test/cam?autostart=1")
+        self.assertIs(result["browser_opened"], True)
+        self.assertIn("Allow camera access", result["message"])
+        open_browser.assert_called_once_with(result["url"], new=2)
+
+    def test_camera_tool_uses_browser_facing_url_when_configured(self):
+        with time_service(httpx.ASGITransport(app=time_app),
+                          public_url="https://devices.example") as client:
+            with patch("agent.webbrowser.open", return_value=True) as open_browser:
+                result = call_tool(client, agent.show_camera)
+        self.assertEqual(result["url"], "https://devices.example/cam?autostart=1")
+        open_browser.assert_called_once_with(result["url"], new=2)
+
+    def test_camera_tool_returns_link_when_browser_cannot_open(self):
+        for browser_result in [False, OSError("No browser")]:
+            with self.subTest(browser_result=browser_result):
+                with time_service(httpx.ASGITransport(app=time_app)) as client:
+                    options = ({"side_effect": browser_result}
+                               if isinstance(browser_result, Exception)
+                               else {"return_value": browser_result})
+                    with patch("agent.webbrowser.open", **options):
+                        result = call_tool(client, agent.show_camera)
+                self.assertIs(result["browser_opened"], False)
+                self.assertEqual(result["url"], "http://time.test/cam?autostart=1")
+                self.assertIn("Open the camera URL", result["message"])
+
+    def test_unavailable_camera_page_does_not_open_browser(self):
+        for response in [httpx.Response(503), httpx.Response(200, json={"message": "Not HTML"})]:
+            with self.subTest(response=response):
+                transport = httpx.MockTransport(lambda request: response)
+                with time_service(transport) as client:
+                    with patch("agent.webbrowser.open") as open_browser:
+                        with self.assertRaises(RuntimeError):
+                            call_tool(client, agent.show_camera)
+                        open_browser.assert_not_called()
+
+    def test_camera_tool_rejects_non_web_or_unexpected_urls(self):
+        for url in ["file:///cam", "javascript:alert(1)",
+                    "http://user:password@example.com/cam", "http://example.com/other"]:
+            with self.subTest(url=url):
+                reply = NLIP_Factory.create_json({"url": url, "message": "Open camera"})
+                transport = httpx.MockTransport(
+                    lambda request: httpx.Response(200, json=reply.to_dict())
+                )
+                client = httpx.Client(transport=transport, base_url="http://nlip.test")
+                with patch("agent.httpx.Client", return_value=client):
+                    with patch("agent.webbrowser.open") as open_browser:
+                        with self.assertRaisesRegex(ValueError, "invalid camera URL"):
+                            agent.show_camera()
+                        open_browser.assert_not_called()
 
     def test_light_tools_share_state_through_nlip(self):
         with time_service(httpx.ASGITransport(app=time_app)) as client:

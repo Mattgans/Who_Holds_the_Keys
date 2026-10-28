@@ -1,4 +1,4 @@
-"""NLIP adapter for the time and smart-light REST endpoints."""
+"""NLIP adapter for time, smart-light controls, and the webcam page."""
 
 import os
 
@@ -9,12 +9,14 @@ from nlip_server.server import NLIP_Session, SafeApplication, setup_server
 DEVICE_API_URL = os.getenv(
     "DEVICE_API_URL", os.getenv("TIME_API_URL", "http://127.0.0.1:8000")
 )
+DEVICE_PUBLIC_URL = os.getenv("DEVICE_PUBLIC_URL")
 
 OPERATIONS = {
     "get_time": ("GET", "/api/time"),
     "get_light": ("GET", "/api/light"),
     "light_on": ("POST", "/light/on"),
     "light_off": ("POST", "/light/off"),
+    "show_camera": ("GET", "/cam"),
 }
 
 
@@ -23,8 +25,9 @@ def error_message(description: str) -> NLIP_Message:
 
 
 class TimeSession(NLIP_Session):
-    def __init__(self, client: httpx.AsyncClient):
+    def __init__(self, client: httpx.AsyncClient, public_url: str | None = None):
         self.client = client
+        self.public_url = public_url
 
     async def execute(self, msg: NLIP_Message) -> NLIP_Message:
         request = msg.extract_field("structured", "JSON")
@@ -44,7 +47,19 @@ class TimeSession(NLIP_Session):
         try:
             response = await self.client.request(method, path)
             response.raise_for_status()
-            result = response.json()
+            if operation == "show_camera":
+                if "text/html" not in response.headers.get("content-type", ""):
+                    return error_message("Device API returned an invalid camera page.")
+                camera_url = (
+                    httpx.URL(self.public_url).join("/cam")
+                    if self.public_url else response.url
+                ).copy_with(query=b"autostart=1")
+                result = {
+                    "url": str(camera_url),
+                    "message": "Open the camera page and allow camera access to view the live feed.",
+                }
+            else:
+                result = response.json()
         except httpx.RequestError:
             return error_message("Device API is unavailable. Start time_api.py and try again.")
         except httpx.HTTPStatusError as exc:
@@ -54,15 +69,17 @@ class TimeSession(NLIP_Session):
 
         if not isinstance(result, dict) or not isinstance(result.get("message"), str):
             return error_message("Device API returned an invalid response.")
-        if operation != "get_time" and not isinstance(result.get("on"), bool):
+        if operation in {"get_light", "light_on", "light_off"} and not isinstance(result.get("on"), bool):
             return error_message("Device API returned an invalid light state.")
 
         return NLIP_Factory.create_json(result)
 
 
 class TimeApplication(SafeApplication):
-    def __init__(self, time_api_url: str = DEVICE_API_URL):
+    def __init__(self, time_api_url: str = DEVICE_API_URL,
+                 public_url: str | None = DEVICE_PUBLIC_URL):
         self.time_api_url = time_api_url
+        self.public_url = public_url
 
     async def startup(self):
         self.client = httpx.AsyncClient(base_url=self.time_api_url, timeout=5.0)
@@ -71,7 +88,7 @@ class TimeApplication(SafeApplication):
         await self.client.aclose()
 
     def create_session(self) -> TimeSession:
-        return TimeSession(self.client)
+        return TimeSession(self.client, self.public_url)
 
 
 app = setup_server(TimeApplication())

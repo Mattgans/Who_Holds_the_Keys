@@ -1,6 +1,7 @@
 
 import json
 import os
+import webbrowser
 
 import httpx
 from nlip_sdk.nlip import NLIP_Factory, NLIP_Message
@@ -25,8 +26,18 @@ def _call_nlip(operation: str) -> dict:
     result = message.extract_field("structured", "JSON")
     if not isinstance(result, dict) or not isinstance(result.get("message"), str):
         raise ValueError("NLIP service returned an invalid response")
-    if operation != "get_time" and not isinstance(result.get("on"), bool):
+    if operation in {"get_light", "light_on", "light_off"} and not isinstance(result.get("on"), bool):
         raise ValueError("NLIP service returned an invalid light state")
+    if operation == "show_camera":
+        if not isinstance(result.get("url"), str):
+            raise ValueError("NLIP service returned an invalid camera URL")
+        try:
+            camera_url = httpx.URL(result["url"])
+        except httpx.InvalidURL as exc:
+            raise ValueError("NLIP service returned an invalid camera URL") from exc
+        if (camera_url.scheme not in {"http", "https"} or not camera_url.host
+                or camera_url.userinfo or camera_url.path != "/cam"):
+            raise ValueError("NLIP service returned an invalid camera URL")
     return result
 
 
@@ -51,12 +62,35 @@ def get_time() -> dict:
     return _call_nlip("get_time")
 
 
-tools = [get_time, light_turn_on, light_turn_off, get_light]
+def show_camera() -> dict:
+    """Show a live webcam feed by opening the camera page in the user's browser.
+
+    Use this when asked to show the camera, webcam, or live video feed.
+    The browser may ask the user to grant camera permission.
+    """
+    result = _call_nlip("show_camera")
+    try:
+        opened = bool(webbrowser.open(result["url"], new=2))
+    except (webbrowser.Error, OSError):
+        opened = False
+    return {
+        **result,
+        "browser_opened": opened,
+        "message": (
+            "Camera page opened. Allow camera access in the browser to view the live feed."
+            if opened else
+            "Could not open a browser automatically. Open the camera URL and allow camera access."
+        ),
+    }
+
+
+tools = [get_time, light_turn_on, light_turn_off, get_light, show_camera]
 functions = {
     "get_time": get_time,
     "light_turn_on": light_turn_on,
     "light_turn_off": light_turn_off,
     "get_light": get_light,
+    "show_camera": show_camera,
 }
 
 messages = [
@@ -82,6 +116,12 @@ messages = [
             "Interpret short inputs as implicit requests. For example, 'light status' means "
             "check the light's current status, 'turn on light' means turn the light on, and "
             "'temperature' means retrieve the relevant temperature reading. "
+
+            "When the user asks to show a camera, webcam, or live feed, call show_camera. "
+            "Include the exact camera URL from the tool result. The video appears in the "
+            "browser and shows the camera on the device viewing that page. Camera access "
+            "requires browser permission. Opening the page does not confirm the camera "
+            "is streaming. You cannot see or analyze the video through this tool. "
 
             "Treat every new user message as a new request. If the user repeats a status query, "
             "call the status tool again instead of reusing a previous response. "
@@ -141,6 +181,8 @@ def main():
                         raise ValueError("Unknown tool")
 
                     result = functions[name](**args)
+                    if name == "show_camera":
+                        print("\nCamera feed:", result["url"])
 
                 except Exception as exc:
                     result = {"error": str(exc)}

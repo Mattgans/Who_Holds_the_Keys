@@ -18,7 +18,7 @@ function fakeStream() {
   return { track, listeners, getTracks: () => [track], getVideoTracks: () => [track] };
 }
 
-function createPage({ secure = true, getUserMedia, playbackError } = {}) {
+function createPage({ secure = true, getUserMedia, playbackError, search = "" } = {}) {
   const elements = {};
   for (const id of ["preview", "status", "start", "stop"]) {
     elements[id] = { disabled: id === "stop", textContent: "", srcObject: null,
@@ -29,8 +29,10 @@ function createPage({ secure = true, getUserMedia, playbackError } = {}) {
   const page = vm.createContext({
     document: { getElementById: id => elements[id] },
     window: { isSecureContext: secure,
+      location: { search },
       addEventListener(event, callback) { listeners[event] = callback; } },
-    navigator: { mediaDevices: { getUserMedia } }
+    navigator: { mediaDevices: { getUserMedia } },
+    URLSearchParams
   });
   vm.runInContext(script, page);
   return { page, elements, listeners };
@@ -56,6 +58,19 @@ test("camera starts on request with no audio and stop releases the tracks", asyn
   assert.equal(elements.preview.srcObject, null);
   assert.equal(elements.start.disabled, false);
   assert.equal(elements.stop.disabled, true);
+});
+
+test("chatbot camera link requests permission and starts the preview", async () => {
+  const stream = fakeStream();
+  let requested = false;
+  const { page, elements } = createPage({ search: "?autostart=1",
+    getUserMedia: async () => { requested = true; return stream; } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requested, true);
+  assert.equal(elements.preview.srcObject, stream);
+  assert.equal(elements.status.textContent, "Camera is live.");
+  page.stopCamera();
+  assert.equal(stream.track.stopped, true);
 });
 
 test("camera errors explain the failure and allow another attempt", async () => {
