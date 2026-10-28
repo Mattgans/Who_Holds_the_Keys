@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Webcam Preview</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: Arial, sans-serif;
+      background: #171717;
+      color: white;
+    }
+    main { width: min(90vw, 800px); padding: 24px 0; text-align: center; }
+    video {
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: contain;
+      background: black;
+      border-radius: 12px;
+    }
+    button {
+      padding: 14px 28px;
+      margin: 8px;
+      border: none;
+      border-radius: 8px;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    #start { background: #ffdf00; }
+    #stop { background: #444; color: white; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    a { color: #ffdf00; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Smart Home</h1>
+    <h2>Webcam</h2>
+    <p>Live preview from the camera on this device.</p>
+    <video id="preview" autoplay muted playsinline aria-label="Live webcam preview"></video>
+    <p id="status" role="status" aria-live="polite">Camera is off.</p>
+    <button id="start" type="button">Start camera</button>
+    <button id="stop" type="button" disabled>Stop camera</button>
+    <p><a href="/light">Go to light controls</a></p>
+  </main>
+  <script>
+    const preview = document.getElementById("preview");
+    const status = document.getElementById("status");
+    const startButton = document.getElementById("start");
+    const stopButton = document.getElementById("stop");
+    const cameraAvailable = Boolean(
+      window.isSecureContext && navigator.mediaDevices?.getUserMedia
+    );
+    let stream = null;
+    let requestId = 0;
+
+    if (!window.isSecureContext) {
+      status.textContent = "Camera access requires localhost or HTTPS. Open http://localhost:8000/cam on this device, or use HTTPS.";
+      startButton.disabled = true;
+    } else if (!cameraAvailable) {
+      status.textContent = "This browser does not support webcam access.";
+      startButton.disabled = true;
+    }
+
+    function stopCamera() {
+      requestId += 1;
+      if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        stream = null;
+      }
+      preview.srcObject = null;
+      startButton.disabled = !cameraAvailable;
+      stopButton.disabled = true;
+      status.textContent = "Camera is off.";
+    }
+
+    async function startCamera() {
+      if (startButton.disabled) return;
+      const currentRequest = ++requestId;
+      startButton.disabled = true;
+      stopButton.disabled = false;
+      status.textContent = "Waiting for camera permission...";
+
+      try {
+        const newStream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false
+        });
+        if (currentRequest !== requestId) {
+          newStream.getTracks().forEach(track => track.stop());
+          return;
+        }
+
+        stream = newStream;
+        preview.srcObject = stream;
+        stream.getVideoTracks().forEach(track => {
+          track.addEventListener("ended", () => {
+            if (stream === newStream) {
+              stopCamera();
+              status.textContent = "Camera disconnected. Start it again to reconnect.";
+            }
+          });
+        });
+        await preview.play();
+        if (currentRequest === requestId) {
+          status.textContent = "Camera is live.";
+        }
+      } catch (error) {
+        if (currentRequest !== requestId) return;
+        stopCamera();
+        const messages = {
+          NotAllowedError: "Camera permission was denied. Allow camera access in your browser, then try again.",
+          NotFoundError: "No webcam was found on this device.",
+          NotReadableError: "Cannot open the camera. Check whether another app is using it."
+        };
+        status.textContent = messages[error.name] || "Could not start the camera. Check your device and browser permissions, then try again.";
+      }
+    }
+
+    startButton.addEventListener("click", startCamera);
+    stopButton.addEventListener("click", stopCamera);
+    window.addEventListener("pagehide", stopCamera);
+  </script>
+</body>
+</html>

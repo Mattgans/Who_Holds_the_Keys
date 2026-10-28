@@ -124,6 +124,21 @@ This development example does not configure authentication or TLS.
 The older `NLIP_TIME_URL` and `TIME_API_URL` variables are still supported when
 the new `NLIP_URL` and `DEVICE_API_URL` variables are not set.
 
+**Webcam preview**
+
+With `uv run time_api.py` running, open `http://localhost:8000/cam` and click
+**Start camera**. Allow the browser's camera permission prompt to see a live
+preview. **Stop camera** releases the camera, as does leaving the page.
+
+This shows the webcam of the person opening the page. Video stays in that
+browser; this endpoint does not upload, record, or broadcast it. Microphone
+access is disabled. No additional Python packages, Ollama, or NLIP are needed.
+
+Browser camera access requires a secure context. HTTP on `localhost` or
+`127.0.0.1` works for local development; accessing `/cam` through a network IP
+such as `http://10.x.x.x:8000/cam` requires serving the site over trusted HTTPS.
+See the [browser camera documentation](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+
 **Checks**
 
 Run the Python integration tests without Ollama:
@@ -136,4 +151,5 @@ If Node.js is installed, run the webpage JavaScript checks:
 
 ```powershell
 node --test tests/test_light_page.cjs
+node --test tests/test_cam_page.cjs
 ```

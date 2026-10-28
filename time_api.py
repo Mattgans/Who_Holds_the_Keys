@@ -22,6 +22,11 @@ def get_time():
 def get_light_page():
     return FileResponse(Path(__file__).resolve().parent / "pages" / "light.html")
 
+
+@app.get("/cam")
+def get_cam_page():
+    return FileResponse(Path(__file__).resolve().parent / "pages" / "cam.html")
+
 light_on = False
 
 @app.get("/api/light")
