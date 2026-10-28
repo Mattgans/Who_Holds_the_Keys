@@ -1,6 +1,5 @@
 To add package: ```uv add "package-name"```
 
-
 To sync: ```uv sync```
 
 
@@ -21,7 +20,7 @@ Model also needs to be downloaded: ```Ollama pull qwen3.5:0.8b```
 
 run the api with
 
-```uv run fastapi dev local-api/main.py```
+```uv run time_api.py```
 
 and in another terminal, run to start chatting
 
