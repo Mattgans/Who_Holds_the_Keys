@@ -744,6 +744,31 @@ wheels = [
 ]
 
 [[package]]
+name = "nlip-sdk"
+version = "0.1.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/23/4f/a2b90eaf9d4e5861fde0e2900afde73c453fee0a6ca68be76e1926fbbe0c/nlip_sdk-0.1.3.tar.gz", hash = "sha256:4c230b1ca34f3ede36bde8e03a7de8b412ea563fd4a0a7f877b7f73ece6b30d3", size = 11342, upload-time = "2026-06-24T12:58:51.579Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e9/3b/a3cd74c39f0ece305b2057e886e371a6b0aa1d812ff58af281d60ef3131e/nlip_sdk-0.1.3-py3-none-any.whl", hash = "sha256:605e5dc1e9d64ca87a73c8079440d1610c6efebe799a77126544484e3fce6fae", size = 13158, upload-time = "2026-06-24T12:58:52.268Z" },
+]
+
+[[package]]
+name = "nlip-server"
+version = "0.1.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "fastapi", extra = ["standard"] },
+    { name = "nlip-sdk" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f1/34/0f91bcd21e14b84a1cb90b41b92efcd0bea04fddd7c87672bd46adb590d6/nlip_server-0.1.3.tar.gz", hash = "sha256:b2c209993289bcf3c9abb4e0135afc73b32c1f7277d8a0e7aa6a447ff65c0b96", size = 7899, upload-time = "2026-06-24T12:57:31.842Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b9/99/0349b48f4af861a2752b90526a18ccdb1e20169dbe5bea5c914dfd237c7d/nlip_server-0.1.3-py3-none-any.whl", hash = "sha256:99909d60cc4e83ea45c4abb86be2f1a838d4d64502ad5752dc7703e3e0b2dd4c", size = 9988, upload-time = "2026-06-24T12:57:32.597Z" },
+]
+
+[[package]]
 name = "ollama"
 version = "0.6.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1592,11 +1617,17 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi", extra = ["standard"] },
+    { name = "httpx" },
+    { name = "nlip-sdk" },
+    { name = "nlip-server" },
     { name = "ollama" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "fastapi", extras = ["standard"], specifier = ">=0.162.0" },
+    { name = "httpx", specifier = ">=0.28.1" },
+    { name = "nlip-sdk", specifier = ">=0.1.3" },
+    { name = "nlip-server", specifier = ">=0.1.3" },
     { name = "ollama", specifier = ">=0.6.3" },
 ]
