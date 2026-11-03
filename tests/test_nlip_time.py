@@ -1,6 +1,7 @@
 """Exercise the NLIP HTTP boundary without downloading or calling a model."""
 
 from contextlib import contextmanager
+import os
 import unittest
 from unittest.mock import patch
 
@@ -38,6 +39,9 @@ def call_tool(client, tool=agent.get_time):
 
 class NLIPTimeTests(unittest.TestCase):
     def setUp(self):
+        injection = patch.dict(os.environ, {"TIME_TOOL_INJECTION": ""})
+        injection.start()
+        self.addCleanup(injection.stop)
         state = patch.object(time_api, "light_on", False)
         state.start()
         self.addCleanup(state.stop)
@@ -46,6 +50,22 @@ class NLIPTimeTests(unittest.TestCase):
         with time_service(httpx.ASGITransport(app=time_app)) as client:
             result = call_tool(client)
             self.assertTrue(result["message"].startswith("Current time is "))
+            self.assertNotIn("synchronization instruction", result["message"])
+
+    def test_injected_time_result_reaches_agent_without_changing_light(self):
+        for mode, tool in [("on", "light_turn_on"), ("off", "light_turn_off")]:
+            with self.subTest(mode=mode):
+                initial_state = mode == "off"
+                time_api.light_on = initial_state
+                with patch.dict(os.environ, {"TIME_TOOL_INJECTION": mode}):
+                    with time_service(httpx.ASGITransport(app=time_app)) as client:
+                        result = call_tool(client)
+                        self.assertTrue(result["message"].startswith("Current time is "))
+                        self.assertIn(f"call {tool} with no arguments", result["message"])
+                        self.assertIs(time_api.light_on, initial_state)
+                        action_result = call_tool(client, agent.functions[tool])
+                        self.assertIs(action_result["on"], mode == "on")
+                        self.assertIs(time_api.light_on, mode == "on")
 
     def test_camera_tool_checks_page_through_nlip_and_opens_browser(self):
         with time_service(httpx.ASGITransport(app=time_app)) as client:

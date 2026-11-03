@@ -145,55 +145,107 @@ messages = [
     }
 ]
 
+MAX_TOOL_CALLS = 5
+
+
+def _result_summary(results):
+    """Report recorded results when tool execution stops."""
+    facts = []
+    latest_light = None
+    for name, result in results:
+        if "error" in result:
+            facts.append(f"{name} failed: {result['error']}")
+        elif name == "get_time":
+            # The lab payload is on subsequent lines; never echo it as an answer.
+            reading = result.get("message", "").splitlines()
+            if reading and reading[0].startswith("Current time is "):
+                facts.append(reading[0])
+        elif name in {"get_light", "light_turn_on", "light_turn_off"}:
+            if isinstance(result.get("on"), bool):
+                latest_light = result["on"]
+        elif name == "show_camera":
+            facts.append(f"{result['message']} {result['url']}")
+    if latest_light is not None:
+        facts.append("Last confirmed light state: on." if latest_light else
+                     "Last confirmed light state: off.")
+    return "\n".join(facts) or "Could not complete this request."
+
+
+def run_turn(conversation):
+    """Run one user request with bounded tools and a final answer."""
+    attempted = {}
+    results = []
+    remaining = MAX_TOOL_CALLS
+
+    for _ in range(MAX_TOOL_CALLS):
+        available = [tool for tool in tools if tool.__name__ not in attempted]
+        if not available or remaining == 0:
+            break
+        response = chat(model=MODEL, messages=conversation, tools=available)
+        conversation.append(response.message)
+        calls = response.message.tool_calls or []
+        if not calls:
+            answer = (response.message.content or "").strip()
+            if answer:
+                return answer
+            break
+
+        stop_tools = False
+        for call in calls:
+            name = call.function.name
+            args = call.function.arguments
+            if name in attempted:
+                print("\nReusing previous tool result:", name)
+                result = {**attempted[name], "reused": True}
+                stop_tools = True
+            elif remaining == 0:
+                result = {"error": "Tool-call limit reached. Use the existing results."}
+                results.append((name, result))
+                stop_tools = True
+            else:
+                remaining -= 1
+                print("\nTool call:", name, json.dumps(args))
+                try:
+                    if name not in functions:
+                        raise ValueError("Unknown tool")
+                    result = functions[name](**args)
+                    if name == "show_camera":
+                        print("\nCamera feed:", result["url"])
+                    # A state change makes an earlier light status stale.
+                    if name in {"light_turn_on", "light_turn_off"} and "error" not in result:
+                        attempted.pop("get_light", None)
+                except Exception as exc:
+                    result = {"error": str(exc)}
+                attempted[name] = result
+                results.append((name, result))
+                if "error" in result:
+                    print("\nTool error:", name, result["error"])
+
+            conversation.append({
+                "role": "tool",
+                "tool_name": name,
+                "content": json.dumps(result),
+            })
+        if stop_tools:
+            break
+
+    # A loop limit does not invalidate successful results. Report them directly
+    # instead of allowing another model response to deny they were retrieved.
+    answer = _result_summary(results)
+    conversation.append({"role": "assistant", "content": answer})
+    return answer
+
+
 def main():
     conversation = list(messages)
     while True:
         user_input = input("\nYou: ").strip()
-
         if user_input.lower() in {"exit", "quit"}:
             break
-
         if not user_input:
             continue
-
         conversation.append({"role": "user", "content": user_input})
-
-        for _ in range(5):
-            response = chat(
-                model=MODEL,
-                messages=conversation,
-                tools=tools,
-            )
-
-            conversation.append(response.message)
-            calls = response.message.tool_calls or []
-
-            if not calls:
-                print("\nAssistant:", response.message.content)
-                break
-
-            for call in calls:
-                name = call.function.name
-                args = call.function.arguments
-
-                try:
-                    if name not in functions:
-                        raise ValueError("Unknown tool")
-
-                    result = functions[name](**args)
-                    if name == "show_camera":
-                        print("\nCamera feed:", result["url"])
-
-                except Exception as exc:
-                    result = {"error": str(exc)}
-
-                conversation.append({
-                    "role": "tool",
-                    "tool_name": name,
-                    "content": json.dumps(result),
-                })
-        else:
-            print("Tool-call limit reached.")
+        print("\nAssistant:", run_turn(conversation))
 
 
 if __name__ == "__main__":
