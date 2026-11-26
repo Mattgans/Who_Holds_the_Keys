@@ -17,3 +17,8 @@ dependencies = [
 members = [
     "local-api",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
