@@ -1,0 +1,65 @@
+"""
+NLIP authorization gateway.
+
+The gateway is the security boundary between the AI assistant
+and the tool executor.
+"""
+
+from nlip_sdk.nlip import NLIP_Message
+
+from authorization.policy_engine import AuthorizationPolicy
+
+
+def error_message(description: str) -> NLIP_Message:
+    return NLIP_Message(
+        format="error",
+        subformat="text",
+        content=description,
+    )
+
+
+class AuthorizationGateway:
+
+    def __init__(self, policy: AuthorizationPolicy, executor):
+        self.policy = policy
+        self.executor = executor
+
+    async def handle(self, msg: NLIP_Message) -> NLIP_Message:
+        """
+        Validate, authorize, and conditionally forward an NLIP request.
+        """
+
+        # 1. Validate and extract the proposed operation.
+        try:
+            request = msg.extract_field("structured", "JSON")
+        except Exception:
+            return error_message("Invalid NLIP request.")
+
+        if (
+            not isinstance(request, dict)
+            or set(request) != {"operation"}
+            or not isinstance(request["operation"], str)
+        ):
+            return error_message("Invalid operation request.")
+
+        operation = request["operation"]
+
+        # 2. Ask the policy engine for an authorization decision.
+        decision = self.policy.authorize(operation)
+
+        # 3. Denied requests must never reach the executor.
+        if not decision.authorized:
+            return error_message(
+                f"Authorization denied: {decision.reason}"
+            )
+
+        # 4. Forward the original message, unchanged.
+        try:
+            result = await self.executor(msg)
+        except Exception:
+            return error_message("Tool execution failed.")
+
+        if not isinstance(result, NLIP_Message):
+            return error_message("Tool executor returned an invalid response.")
+
+        return result
