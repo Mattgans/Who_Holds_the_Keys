@@ -157,6 +157,13 @@ control permissions only as needed:
 MATTER_ALLOWED_OPERATIONS=get_light
 ```
 
+Available control permissions include `light_on`, `light_off`,
+`light.set_color`, `light.set_brightness`, `plug.on`, `plug.off`,
+`thermostat.set_heating`, `thermostat.set_cooling`, and
+`thermostat.set_mode`. Add the ones you want to grant to the comma-separated
+value; for example, use `get_light,light_on,light_off,light.set_color` to
+allow light power and color controls. Restart the gateway after changing `.env`.
+
 In separate terminals, from the repository directory:
 
 ```bash
@@ -169,41 +176,3 @@ uv run lumen.py
 
 The gateway listens on `127.0.0.1:8002`. Unlisted operations such as
 `door.unlock` are rejected.
-
-## 9. Separate legacy REST/NLIP prototype (optional; not required for Matter)
-
-### Install Ollama and model (first time only)
-
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-ollama pull qwen3.5:0.8b
-```
-
-### Ollama terminal (if not already running)
-
-```bash
-ollama serve
-```
-
-### Device API terminal
-
-```bash
-cd ~/projects/Who_Hold_the_Keys
-uv run time_api.py
-```
-
-### NLIP adapter terminal
-
-```bash
-cd ~/projects/Who_Hold_the_Keys
-uv run nlip_time_agent.py
-```
-
-### Agent terminal
-
-```bash
-cd ~/projects/Who_Hold_the_Keys
-uv run agent.py
-```
-
-http://127.0.0.1:8000/light
