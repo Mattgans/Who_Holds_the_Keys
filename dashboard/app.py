@@ -1,7 +1,11 @@
 
 import colorsys
 import html
+import os
+from pathlib import Path
+import stat
 import streamlit as st
+from matter.camera_live import PREVIEW_FPS, latest_camera_frame
 from matter.controller import MatterController
 
 
@@ -51,12 +55,12 @@ DEVICES = {
     "Camera": {
         "node_id": 6,
         "endpoint_id": 1,
-        "implemented": False,
+        "implemented": True,
     },
     "Window contact sensor": {
         "node_id": 7,
         "endpoint_id": 1,
-        "implemented": False,
+        "implemented": True,
     },
 }
 
@@ -863,18 +867,108 @@ def render_speaker():
 # DEVICE 6: CAMERA
 # ==================================================
 
+@st.fragment(run_every=1 / PREVIEW_FPS)
+def render_camera_live_feed():
+    frame = latest_camera_frame()
+    if frame:
+        st.image(frame, width=640, alt="Live video from the Matter camera")
+    else:
+        st.info("Waiting for video. Start live view in the camera controller.")
+
+
 def render_camera():
     st.subheader("Camera")
-    st.info("This device has not been implemented yet.")
+    st.caption("Matter camera | Node 6 | Endpoint 1")
+    mode = st.segmented_control("Camera view", ["Live view", "Snapshot"], default="Live view")
+    if mode == "Live view":
+        render_camera_live_feed()
+        return
+    if st.button("Capture snapshot", key="camera_snapshot"):
+        controller = get_controller("Camera")
+        with st.spinner("Capturing snapshot…"):
+            image = controller.capture_camera_snapshot()
+        st.image(image, width=640, alt="Snapshot from the Matter camera")
 
 
 # ==================================================
 # DEVICE 7: WINDOW CONTACT SENSOR
 # ==================================================
 
+def simulate_window_contact(is_closed: bool):
+    pipe = Path.home() / "matter-storage" / "window-contact-sensor" / "sim.pipe"
+    state = "true" if is_closed else "false"
+    event = f'{{"Name":"SetBooleanState","EndpointId":1,"NewState":{state}}}\n'
+    fd = os.open(pipe, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "wb") as destination:
+        if not stat.S_ISFIFO(os.fstat(destination.fileno()).st_mode):
+            raise OSError("Window simulator path is not a named pipe")
+        destination.write(event.encode("utf-8"))
+
+
+def request_window_position():
+    st.session_state["window_contact_requested"] = st.session_state["window_contact_slider"]
+
+
 def render_window_sensor():
-    st.subheader("Window Contact Sensor")
-    st.info("This device has not been implemented yet.")
+    st.subheader("Window contact sensor")
+    st.caption("Matter contact sensor | Node 7 | Endpoint 1")
+    st.button("Refresh", key="window_contact_refresh")
+
+    controller = get_controller("Window contact sensor")
+    requested = st.session_state.pop("window_contact_requested", None)
+    if requested is not None:
+        try:
+            simulate_window_contact(requested == "Closed")
+        except OSError:
+            st.warning("Simulator pipe unavailable. Check the window sensor launch command in Terminal 11.")
+            requested = None
+
+    is_closed = controller.get_window_contact_closed()
+    if requested is not None:
+        for _ in range(2):
+            if is_closed == (requested == "Closed"):
+                break
+            is_closed = controller.get_window_contact_closed()
+        if is_closed != (requested == "Closed"):
+            st.warning("Matter readback has not confirmed the requested window position.")
+
+    position = "Closed" if is_closed else "Open"
+    st.session_state["window_contact_slider"] = position
+    st.select_slider(
+        "Simulate window position", ["Closed", "Open"],
+        key="window_contact_slider", on_change=request_window_position,
+    )
+    st.metric("Window", position)
+
+    slide_offset = 0 if is_closed else -46
+    indicator = "#4ade80" if is_closed else "#fb923c"
+    st.html(f"""
+        <div aria-hidden="true" style="display: grid; place-items: center;
+            padding: 26px; border-radius: 16px; background: #e7e2d9;">
+            <div style="box-sizing: border-box; position: relative;
+                width: min(100%, 240px); aspect-ratio: 4 / 3; overflow: hidden;
+                border: 9px solid #f8f4eb; border-bottom-width: 13px;
+                background: linear-gradient(#8bb6ce, #dfeaf0 66%, #75a382 67%, #426e55);
+                box-shadow: 0 6px 14px #322a2440;">
+                <div style="position: absolute; inset: 0; border: 5px solid #2d3f4c;
+                    background: linear-gradient(145deg, #cae9f39c, #4a789b80);
+                    transform: translateX({slide_offset}%);
+                    display: grid; grid-template-columns: 1fr 1fr;">
+                    <div style="border-right: 3px solid #2d3f4c;"></div>
+                    <div></div>
+                </div>
+                <div style="position: absolute; right: 3%; top: 12%; width: 14px;
+                    height: 28px; border-radius: 4px; background: #26343f;
+                    display: grid; place-items: center;">
+                    <div style="width: 6px; height: 6px; border-radius: 50%;
+                        background: {indicator};"></div>
+                </div>
+            </div>
+        </div>
+    """)
+
+    with st.expander("Raw Matter Attributes"):
+        st.json({"StateValue": is_closed})
 
 
 # ==================================================

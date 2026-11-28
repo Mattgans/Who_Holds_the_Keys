@@ -73,10 +73,13 @@ class MatterController:
         return self._run("onoff", "off")
 
     def get_state(self):
-        output = self._run("onoff", "read", "on-off")
+        return self._read_bool("onoff", "on-off", "OnOff")
+
+    def _read_bool(self, cluster: str, attribute: str, label: str) -> bool:
+        output = self._run(cluster, "read", attribute)
 
         match = re.search(
-            r"\bOnOff:\s*(true|false)\b",
+            rf"\b{re.escape(label)}:\s*(true|false)\b",
             output,
             re.IGNORECASE,
         )
@@ -85,6 +88,9 @@ class MatterController:
             raise RuntimeError(output)
 
         return match.group(1).lower() == "true"
+
+    def get_window_contact_closed(self) -> bool:
+        return self._read_bool("booleanstate", "state-value", "StateValue")
 
     def set_color(self, hue, saturation=254):
         if not 0 <= hue <= 254:
@@ -173,6 +179,36 @@ class MatterController:
 
     def play_test_chime(self):
         return self._run("chime", "play-chime-sound", options=("--ChimeID", 0))
+
+    def capture_camera_snapshot(self) -> bytes:
+        cluster = "cameraavstreammanagement"
+        resolution = '{"width":640,"height":480}'
+        allocation = self._run(
+            cluster, "snapshot-stream-allocate", 0, 30, resolution, resolution, 90,
+            options=("--WatermarkEnabled", 0, "--OSDEnabled", 0),
+        )
+        stream_id = re.search(r"\bsnapshotStreamID:[ \t]*(\d+)\b", allocation, re.IGNORECASE)
+        if stream_id is None:
+            raise RuntimeError("CHIP Tool did not report the allocated snapshot stream ID")
+
+        try:
+            output = self._run(
+                cluster, "capture-snapshot", stream_id.group(1), resolution,
+                options=("--allow-large-payload", 1),
+            )
+            # CHIP Tool labels each continuation of the byte string with four dots.
+            output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+            chunks = re.findall(
+                r"\[TOO\][ \t]+(?:data|\.{4}):[ \t]+((?:[0-9A-F]{2})+)[ \t]*$",
+                output,
+                re.IGNORECASE | re.MULTILINE,
+            )
+            image = bytes.fromhex("".join(chunks))
+            if not image.startswith(b"\xff\xd8") or not image.endswith(b"\xff\xd9"):
+                raise RuntimeError("CHIP Tool did not return a complete JPEG snapshot")
+            return image
+        finally:
+            self._run(cluster, "snapshot-stream-deallocate", stream_id.group(1))
 
     # ==================================================
     # THERMOSTAT

@@ -28,11 +28,50 @@ Matt confirmed audible Matter chime playback on WSLg with the speaker and chime 
 
 Device 6 is the camera. The pinned SDK advertises `linux-x64-camera` and documents
 GStreamer, FFmpeg, and curl development dependencies in
-`examples/camera-app/linux/README.md`. Those libraries were missing from the
-local pkg-config checks, and the camera executable has not been built. The pinned
-source provides `--camera-test-videosrc` and `--camera-test-audiosrc` for
-synthetic media. Resolve which SDK checkout to build, install the documented
-dependencies, and build once with `--ninja-jobs 4`. Then verify the camera app's
-runtime flags, endpoints, and clusters before implementing any controls.
+`examples/camera-app/linux/README.md`. The media packages are installed and
+their development libraries passed pkg-config checks. The x86_64 camera
+binary was built in `~/projects/connectedhomeip-camera` at the documented
+SDK pin. Its local help confirms `--camera-test-videosrc` and
+`--camera-test-audiosrc` for synthetic media. Matt commissioned the camera
+as node 6 on port 5545. Live Descriptor reads confirmed endpoint 1 is Camera
+device type 322, revision 2. Its server clusters include CameraAvStreamManagement
+(1361), WebRTCTransportProvider (1363), and PushAvStreamTransport (1365).
+Live reads returned FeatureMap 2047, no allocated video streams, and false
+for the hard, soft livestream, and soft recording privacy attributes.
+The camera page now captures an on-demand JPEG through Matter. It allocates
+a 640×480 snapshot stream at 30 fps and quality 90, captures over TCP,
+reassembles CHIP Tool's hex continuation lines, and releases the temporary
+stream. Live Streamlit AppTest captured a frame, fully decoded it as a
+640×480 JPEG, and confirmed that the camera page emitted an image. Both
+READMEs cover setup and startup. The pinned `linux-x64-camera-controller`
+target is built and reuses the existing controller storage.
+Matt confirmed visible WebRTC playback using the SDK's desktop viewer on
+WSLg. The first viewer process exited because `gst-launch-1.0` was missing.
+After installing `gstreamer1.0-tools`, an ICE `NOT_FOUND` persisted until both
+camera and controller were restarted with the existing storage. Both READMEs
+document the desktop workflow. Streamlit now has Live view and Snapshot modes.
+The dashboard launcher routes the SDK controller's local H.264/RTP output
+through a GStreamer decoder and publishes the latest frame. AppTest verified
+the waiting, live, expired-frame, and snapshot states. A loopback H.264/RTP
+test yielded three distinct decoded 640×480 frames. An initial integrated
+test hit the existing camera-side ICE `NOT_FOUND` and released its stream.
+Matt then confirmed visible live video in Streamlit with the documented
+launcher at five frames per second. The original five-frame-per-second cap
+was restored after Matt observed visible artifacts at 30 fps.
 
-The door lock and speaker changes remain uncommitted. Live regression checks for devices 1–3 and process-level storage isolation remain open.
+The door lock and speaker changes were committed in `03427d5`; camera
+snapshots and live view were committed in `901a709`. Live regression checks
+for devices 1–3 and process-level storage isolation remain open.
+
+## Window contact sensor milestone
+
+Device 7 is the window contact sensor. The existing All-Devices App supports
+`contact-sensor` and its local `--app-pipe` accepts `SetBooleanState`. SDK source
+maps true to closed and false to open. The live simulator uses node 7,
+endpoint 1, port 5546, discriminator 3846, and separate KVS storage.
+Live AppTest verified open and closed readback after both terminal pipe events
+and the dashboard's simulation slider. The visual slides with the confirmed
+state. The test restored the original sensor state. The slider sends local
+simulator events and the Matter controller exposes a read-only operation.
+Both READMEs document setup, readback, and local simulation. All seven devices
+now have dashboard pages.
