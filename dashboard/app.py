@@ -2,6 +2,7 @@
 import colorsys
 import html
 import streamlit as st
+from matter.camera_live import PREVIEW_FPS, latest_camera_frame
 from matter.controller import MatterController
 
 
@@ -51,7 +52,7 @@ DEVICES = {
     "Camera": {
         "node_id": 6,
         "endpoint_id": 1,
-        "implemented": False,
+        "implemented": True,
     },
     "Window contact sensor": {
         "node_id": 7,
@@ -863,9 +864,27 @@ def render_speaker():
 # DEVICE 6: CAMERA
 # ==================================================
 
+@st.fragment(run_every=1 / PREVIEW_FPS)
+def render_camera_live_feed():
+    frame = latest_camera_frame()
+    if frame:
+        st.image(frame, width=640, alt="Live video from the Matter camera")
+    else:
+        st.info("Waiting for video. Start live view in the camera controller.")
+
+
 def render_camera():
     st.subheader("Camera")
-    st.info("This device has not been implemented yet.")
+    st.caption("Matter camera | Node 6 | Endpoint 1")
+    mode = st.segmented_control("Camera view", ["Live view", "Snapshot"], default="Live view")
+    if mode == "Live view":
+        render_camera_live_feed()
+        return
+    if st.button("Capture snapshot", key="camera_snapshot"):
+        controller = get_controller("Camera")
+        with st.spinner("Capturing snapshot…"):
+            image = controller.capture_camera_snapshot()
+        st.image(image, width=640, alt="Snapshot from the Matter camera")
 
 
 # ==================================================

@@ -50,7 +50,7 @@ lsb_release -a
 uname -m
 python3 --version
 sudo apt update
-sudo apt install -y git curl wget build-essential python3 python3-pip python3-venv cmake ninja-build pkg-config unzip zip ca-certificates
+sudo apt install -y git openssh-client lsb-release curl wget build-essential python3 python3-pip python3-venv cmake ninja-build pkg-config unzip zip ca-certificates
 mkdir -p ~/projects
 cd ~/projects
 ```
@@ -85,6 +85,11 @@ uv run python --version
 ```
 
 Select `.venv/bin/python` in VS Code. Package management: `uv add package-name`, `uv sync`, `uv run script.py`.
+
+`uv sync` installs the Python dependencies tracked in `pyproject.toml` and
+`uv.lock`. Install Ubuntu build and media dependencies with `apt`. See the
+[camera media packages](readme_commands_only.md#camera-media-dependencies-device-6-only)
+and [optional WSLg speaker audio packages](readme_commands_only.md#optional-speaker-sound-test-on-wslg).
 
 Create a local configuration file if one does not already exist:
 
@@ -147,7 +152,7 @@ ARM64 target support and native build dependencies must be confirmed on the VM; 
 | Thermostat | Temperature readback, heating and cooling setpoints, operating modes | Complete |
 | Door lock | Lock, unlock, state readback | Complete |
 | Speaker | On/off, volume level, state readback | Implemented |
-| Camera | On/off | Pending |
+| Camera | Matter JPEG snapshots and live video | Implemented |
 | Window contact sensor | Read-only open/closed state | Pending |
 
 
@@ -158,8 +163,8 @@ The existing lighting executable already provides OnOff, LevelControl and ColorC
 Keep the device and controller in the same Ubuntu environment. Use only local simulated devices and development credentials. Run:
 
 ```bash
-mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker}
-chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker}
+mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker,camera}
+chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker,camera}
 ```
 
 Keep these directories outside the Git repository. Do not delete them or commit their contents. The controller storage directory preserves operational credentials; the device KVS file preserves its key-value data. Some auxiliary SDK files may still reside in `/tmp`; full restart persistence and isolation between concurrent device processes have not yet been verified.
@@ -554,6 +559,28 @@ Reuse the speaker KVS and existing pairing when adding the Chime endpoint.
 If the dashboard reports a missing `play_test_chime` method after an update,
 restart Streamlit to reload the Python controller.
 
+## Camera Implementation
+
+The dedicated Linux camera app runs on node 6, endpoint 1, port 5545, and
+discriminator 3845. The [camera setup commands](readme_commands_only.md#camera-sdk-build-x86_64-first-time-only)
+build it at the pinned SDK revision. The [startup command](readme_commands_only.md#terminal-9--camera-synthetic-media)
+uses GStreamer test video and audio sources, with no webcam or microphone required.
+
+In Streamlit, open **Camera → Snapshot** and click **Capture snapshot**. The controller
+allocates a 640×480 JPEG snapshot stream at 30 fps, requests one frame over
+Matter TCP, reconstructs the JPEG from CHIP Tool's output, and releases the
+temporary stream. The snapshot appears for that request.
+
+The [live-view commands](readme_commands_only.md#optional-camera-live-view-terminal-10)
+start the SDK camera controller with the existing Matter pairing. The controller
+negotiates WebRTC and forwards the H.264 video track over local RTP. The
+dashboard launcher decodes that feed with GStreamer and makes the latest
+frame available to **Camera → Live view** at up to five frames per second.
+The live view is video-only. The 30 fps request applies to the source stream.
+The dashboard keeps its five-frame-per-second cap because higher refresh rates
+produced visible artifacts in testing. The SDK's desktop viewer is also
+available. The older browser webcam page is a separate interface.
+
 ## 6. Python controller and Streamlit dashboard
 
 From the research repository:
@@ -630,8 +657,9 @@ The dashboard uses a centralized device registry and separate rendering function
 | 6 | Python testing and Git | Who_Hold_the_Keys | As needed |
 | 7 | Door lock | connectedhomeip | Yes |
 | 8 | Speaker | connectedhomeip | Yes |
+| 9 | Camera | connectedhomeip-camera | Yes |
 
-Restart the five device processes using their documented startup commands and reuse existing storage. Define `matter()` in terminal 2 again if opening a new shell. Commission only when needed; try reads first after a restart.
+Restart the device processes using their documented startup commands and reuse existing storage. Define `matter()` in terminal 2 again if opening a new shell. Commission only when needed; try reads first after a restart.
 
 ```bash
 cd ~/projects/Who_Hold_the_Keys
@@ -674,7 +702,7 @@ The gateway listens on `127.0.0.1:8002`. Unlisted operations such as
 
 ### Current Limitations
 
-- Five of seven planned devices have dashboard controls. Two are placeholders.
+- Six of seven planned devices have dashboard controls. The window sensor is a placeholder.
 - Authorization permissions are global capability grants; they are not task-scoped.
 - Continuous thermostat temperature dynamics have not been verified; multiple attribute reads may add latency.
 - Independent light and smart plug operation has been tested; complete auxiliary storage isolation and restart persistence have not been verified.

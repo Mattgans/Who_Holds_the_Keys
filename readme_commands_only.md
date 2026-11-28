@@ -10,7 +10,11 @@ wsl --install -d Ubuntu-24.04
 
 ```bash
 sudo apt update
-sudo apt install -y git curl wget build-essential python3 python3-pip python3-venv python3-dev cmake ninja-build pkg-config unzip zip ca-certificates libssl-dev libdbus-1-dev libglib2.0-dev libavahi-client-dev libgirepository1.0-dev libcairo2-dev libreadline-dev libevent-dev default-jre
+sudo apt install -y git openssh-client lsb-release curl wget build-essential \
+    python3 python3-pip python3-venv python3-dev cmake ninja-build pkg-config \
+    unzip zip ca-certificates libssl-dev libdbus-1-dev libglib2.0-dev \
+    libavahi-client-dev libgirepository1.0-dev libcairo2-dev libreadline-dev \
+    libevent-dev default-jre
 mkdir -p ~/projects
 cd ~/projects
 git clone git@github.com:Mattgans/Who_Hold_the_Keys.git
@@ -68,11 +72,38 @@ Reuse any executables that are already built.
 # Use the actual successful ARM64 executable paths in .env and all commands below.
 ```
 
+### Camera media dependencies (device 6 only)
+
+```bash
+sudo apt update
+sudo apt install -y gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+    gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav \
+    libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+    libavcodec-dev libavformat-dev libavutil-dev libcurl4-openssl-dev
+```
+
+For live view in Streamlit or the desktop viewer, install the GStreamer launcher.
+
+```bash
+sudo apt install -y gstreamer1.0-tools
+```
+
+### Camera SDK build (x86_64, first time only)
+
+```bash
+git -C "$HOME/projects/connectedhomeip" worktree add --detach \
+    "$HOME/projects/connectedhomeip-camera" 67f4370894e9a4e0066da4709c85cf0c695200ba
+cd ~/projects/connectedhomeip-camera
+python3 scripts/checkout_submodules.py --shallow --platform linux
+source scripts/activate.sh
+./scripts/build/build_examples.py --ninja-jobs 4 --target linux-x64-camera build
+```
+
 ## 4. Create persistent storage (first time only)
 
 ```bash
-mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker}
-chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker}
+mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker,camera}
+chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker,camera}
 ```
 
 ## 5. Start Matter devices (every session; separate terminals)
@@ -132,6 +163,17 @@ cd ~/projects/connectedhomeip
     --discriminator 3844
 ```
 
+### Terminal 9 — Camera (synthetic media)
+
+```bash
+cd ~/projects/connectedhomeip-camera
+./out/linux-x64-camera/chip-camera-app \
+    --KVS "$HOME/matter-storage/camera/chip_kvs" \
+    --discriminator 3845 --secured-device-port 5545 \
+    --unsecured-commissioner-port 5565 \
+    --camera-test-videosrc --camera-test-audiosrc
+```
+
 ## 6. Terminal 2 — Matter controller
 
 ```bash
@@ -150,6 +192,7 @@ matter pairing onnetwork-long 2 20202021 3841
 matter pairing onnetwork-long 3 20202021 3842
 matter pairing onnetwork-long 4 20202021 3843
 matter pairing onnetwork-long 5 20202021 3844
+matter pairing onnetwork-long 6 20202021 3845
 ```
 
 ### Verify connectivity (including after restarts)
@@ -160,6 +203,7 @@ matter onoff read on-off 2 1
 matter thermostat read local-temperature 3 1
 matter descriptor read server-list 4 1  # Includes Door Lock cluster 257
 matter doorlock read lock-state 4 1      # Read before commissioning an existing lock
+matter descriptor read server-list 6 1
 ```
 
 ### Verify door lock controls
@@ -229,6 +273,54 @@ uv run python -m streamlit run dashboard/app.py --server.address 127.0.0.1
 ```
 
 http://localhost:8501
+
+Open **Camera → Snapshot** and click **Capture snapshot** to verify the synthetic feed.
+
+### Optional camera live view (Terminal 10)
+
+Build the viewer once from the pinned camera worktree.
+
+```bash
+cd ~/projects/connectedhomeip-camera
+source scripts/activate.sh
+./scripts/build/build_examples.py --ninja-jobs 4 --target linux-x64-camera-controller build
+```
+
+Keep Terminal 9 running. From the research repository, launch the browser
+feed with the existing pairing. Stop any existing desktop viewer first.
+
+```bash
+cd ~/projects/Who_Hold_the_Keys
+uv run python -m matter.camera_live \
+    "$HOME/projects/connectedhomeip-camera/out/linux-x64-camera-controller/chip-camera-controller"
+```
+
+For a separate desktop window, use this launcher instead.
+
+```bash
+cd ~/projects/connectedhomeip-camera
+./out/linux-x64-camera-controller/chip-camera-controller interactive start \
+    --storage-directory "$HOME/matter-storage/controller"
+```
+
+At `>>>`, start live view.
+
+```text
+liveview start 6 --min-res-width 640 --min-res-height 480 --min-framerate 30
+```
+
+For the browser feed, open **Camera → Live view** in Streamlit. The dashboard
+preview is capped at 5 fps. Pause other CHIP Tool commands while the live-view
+controller is open.
+
+Stop with the reported `videoStreamId`. For example, for stream 3:
+
+```text
+liveview stop 6 3
+```
+
+If ICE candidates return `NOT_FOUND` on retry, restart both the camera and the
+viewer with the same storage, then rerun `liveview start`.
 
 ### Optional macOS host SSH tunnel
 
