@@ -59,4 +59,19 @@ Matt then confirmed visible live video in Streamlit with the documented
 launcher at five frames per second. The original five-frame-per-second cap
 was restored after Matt observed visible artifacts at 30 fps.
 
-The door lock and speaker changes were committed in `03427d5`. Live regression checks for devices 1–3 and process-level storage isolation remain open.
+The door lock and speaker changes were committed in `03427d5`; camera
+snapshots and live view were committed in `901a709`. Live regression checks
+for devices 1–3 and process-level storage isolation remain open.
+
+## Window contact sensor milestone
+
+Device 7 is the window contact sensor. The existing All-Devices App supports
+`contact-sensor` and its local `--app-pipe` accepts `SetBooleanState`. SDK source
+maps true to closed and false to open. The live simulator uses node 7,
+endpoint 1, port 5546, discriminator 3846, and separate KVS storage.
+Live AppTest verified open and closed readback after both terminal pipe events
+and the dashboard's simulation slider. The visual slides with the confirmed
+state. The test restored the original sensor state. The slider sends local
+simulator events and the Matter controller exposes a read-only operation.
+Both READMEs document setup, readback, and local simulation. All seven devices
+now have dashboard pages.

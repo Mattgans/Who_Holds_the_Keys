@@ -153,7 +153,7 @@ ARM64 target support and native build dependencies must be confirmed on the VM; 
 | Door lock | Lock, unlock, state readback | Complete |
 | Speaker | On/off, volume level, state readback | Implemented |
 | Camera | Matter JPEG snapshots and live video | Implemented |
-| Window contact sensor | Read-only open/closed state | Pending |
+| Window contact sensor | Read-only open/closed state | Implemented |
 
 
 The existing lighting executable already provides OnOff, LevelControl and ColorControl on endpoint 1; no additional lighting build is required.
@@ -163,8 +163,8 @@ The existing lighting executable already provides OnOff, LevelControl and ColorC
 Keep the device and controller in the same Ubuntu environment. Use only local simulated devices and development credentials. Run:
 
 ```bash
-mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker,camera}
-chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker,camera}
+mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker,camera,window-contact-sensor}
+chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker,camera,window-contact-sensor}
 ```
 
 Keep these directories outside the Git repository. Do not delete them or commit their contents. The controller storage directory preserves operational credentials; the device KVS file preserves its key-value data. Some auxiliary SDK files may still reside in `/tmp`; full restart persistence and isolation between concurrent device processes have not yet been verified.
@@ -581,6 +581,24 @@ The dashboard keeps its five-frame-per-second cap because higher refresh rates
 produced visible artifacts in testing. The SDK's desktop viewer is also
 available. The older browser webcam page is a separate interface.
 
+## Window Contact Sensor Implementation
+
+The All-Devices App runs the sensor as `contact-sensor:1` on node 7, endpoint 1,
+port 5546, and discriminator 3846. The controller's
+`get_window_contact_closed()` reads the Matter Boolean State cluster.
+`StateValue = FALSE` means open and `TRUE` means closed.
+
+Open **Window contact sensor** in Streamlit and drag **Simulate window
+position** to Open or Closed. The slider sends a test event through the
+simulator's local named pipe. The window illustration slides open or shut
+after Matter readback confirms the new position. Click **Refresh** to read
+changes made from the terminal.
+
+The Matter controller exposes a read-only contact state. Test events can
+also be injected from the simulator's host terminal. See the
+[startup command](readme_commands_only.md#terminal-11--window-contact-sensor) and
+[simulation commands](readme_commands_only.md#simulate-and-verify-a-window-state).
+
 ## 6. Python controller and Streamlit dashboard
 
 From the research repository:
@@ -625,7 +643,9 @@ uv run python -m streamlit run dashboard/app.py --server.address 127.0.0.1
 
 Windows: open http://localhost:8501 in the Windows browser. macOS: use a browser inside the VM, VS Code Remote - SSH forwarding for port 8501, or an SSH tunnel from the Mac terminal (`ssh -N -L 8501:127.0.0.1:8501 USER@VM_IP`) and open http://localhost:8501 on the Mac. Keep the dashboard bound to loopback.
 
-The dashboard supports light power, color and brightness; smart plug power; thermostat temperature readback, heating and cooling targets, operating modes and Celsius/Fahrenheit display. All three devices have dynamic HTML visualizations, raw attribute inspection and manual refresh. The four remaining devices have sidebar placeholders. Test all controls and confirm the displayed state agrees with CHIP Tool readback. The visualization uses actual Matter attributes rather than an independent mock state.
+The dashboard has pages for all seven Matter devices. The light, plug, thermostat,
+lock, speaker, and contact sensor display Matter readback. The camera page
+supports JPEG snapshots and live video through the optional camera relay.
 
 ## Current Matter Architecture
 
@@ -637,10 +657,9 @@ The dashboard supports light power, color and brightness; smart plug power; ther
                       CHIP Tool
                           |
                     Matter Protocol
-                /         |         |         |         \
-         Color Light   Smart Plug   Thermostat   Door Lock   Speaker
-           Node 1        Node 2       Node 3      Node 4     Node 5
-          Port 5540     Port 5541    Port 5542    Port 5543  Port 5544
+                          |
+         Light (1) · Plug (2) · Thermostat (3) · Lock (4)
+           Speaker (5) · Camera (6) · Window sensor (7)
 ```
 
 The dashboard uses a centralized device registry and separate rendering functions. Each device uses a separate process, discriminator, operational port and KVS path; all share controller storage. Auxiliary SDK files may still be shared.
@@ -658,6 +677,8 @@ The dashboard uses a centralized device registry and separate rendering function
 | 7 | Door lock | connectedhomeip | Yes |
 | 8 | Speaker | connectedhomeip | Yes |
 | 9 | Camera | connectedhomeip-camera | Yes |
+| 10 | Camera live-view relay | Who_Hold_the_Keys | Optional |
+| 11 | Window contact sensor | connectedhomeip | Yes |
 
 Restart the device processes using their documented startup commands and reuse existing storage. Define `matter()` in terminal 2 again if opening a new shell. Commission only when needed; try reads first after a restart.
 
@@ -702,7 +723,6 @@ The gateway listens on `127.0.0.1:8002`. Unlisted operations such as
 
 ### Current Limitations
 
-- Six of seven planned devices have dashboard controls. The window sensor is a placeholder.
 - Authorization permissions are global capability grants; they are not task-scoped.
 - Continuous thermostat temperature dynamics have not been verified; multiple attribute reads may add latency.
 - Independent light and smart plug operation has been tested; complete auxiliary storage isolation and restart persistence have not been verified.

@@ -102,8 +102,8 @@ source scripts/activate.sh
 ## 4. Create persistent storage (first time only)
 
 ```bash
-mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker,camera}
-chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker,camera}
+mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker,camera,window-contact-sensor}
+chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker,camera,window-contact-sensor}
 ```
 
 ## 5. Start Matter devices (every session; separate terminals)
@@ -174,6 +174,19 @@ cd ~/projects/connectedhomeip-camera
     --camera-test-videosrc --camera-test-audiosrc
 ```
 
+### Terminal 11 — Window contact sensor
+
+Reuse the All-Devices App build and leave the simulator running for slider tests.
+
+```bash
+cd ~/projects/connectedhomeip
+./out/linux-x64-all-devices-clang/all-devices-app \
+    --device contact-sensor:1 \
+    --KVS "$HOME/matter-storage/window-contact-sensor/chip_kvs" \
+    --app-pipe "$HOME/matter-storage/window-contact-sensor/sim.pipe" \
+    --port 5546 --discriminator 3846
+```
+
 ## 6. Terminal 2 — Matter controller
 
 ```bash
@@ -193,6 +206,7 @@ matter pairing onnetwork-long 3 20202021 3842
 matter pairing onnetwork-long 4 20202021 3843
 matter pairing onnetwork-long 5 20202021 3844
 matter pairing onnetwork-long 6 20202021 3845
+matter pairing onnetwork-long 7 20202021 3846
 ```
 
 ### Verify connectivity (including after restarts)
@@ -204,6 +218,7 @@ matter thermostat read local-temperature 3 1
 matter descriptor read server-list 4 1  # Includes Door Lock cluster 257
 matter doorlock read lock-state 4 1      # Read before commissioning an existing lock
 matter descriptor read server-list 6 1
+matter booleanstate read state-value 7 1
 ```
 
 ### Verify door lock controls
@@ -265,6 +280,22 @@ matter chime play-chime-sound 5 2 --ChimeID 0
 In the dashboard, open **Speaker** and click **Play test chime**. If the controller
 method is missing after a code update, stop and restart Streamlit with the command below.
 
+### Simulate and verify a window state
+
+With Terminal 11 running, send a test event through the local simulator pipe.
+
+```bash
+sensor_pipe="$HOME/matter-storage/window-contact-sensor/sim.pipe"
+
+test -p "$sensor_pipe" &&
+    printf '%s\n' '{"Name":"SetBooleanState","EndpointId":1,"NewState":false}' > "$sensor_pipe"
+matter booleanstate read state-value 7 1 2>&1 | grep 'StateValue:'  # FALSE (Open)
+
+test -p "$sensor_pipe" &&
+    printf '%s\n' '{"Name":"SetBooleanState","EndpointId":1,"NewState":true}' > "$sensor_pipe"
+matter booleanstate read state-value 7 1 2>&1 | grep 'StateValue:'  # TRUE (Closed)
+```
+
 ## 7. Terminal 4 — Streamlit dashboard (every session)
 
 ```bash
@@ -275,6 +306,8 @@ uv run python -m streamlit run dashboard/app.py --server.address 127.0.0.1
 http://localhost:8501
 
 Open **Camera → Snapshot** and click **Capture snapshot** to verify the synthetic feed.
+Open **Window contact sensor** and drag **Simulate window position** to test
+both Open and Closed. Use **Refresh** after changing the state from Terminal 2.
 
 ### Optional camera live view (Terminal 10)
 

@@ -73,10 +73,13 @@ class MatterController:
         return self._run("onoff", "off")
 
     def get_state(self):
-        output = self._run("onoff", "read", "on-off")
+        return self._read_bool("onoff", "on-off", "OnOff")
+
+    def _read_bool(self, cluster: str, attribute: str, label: str) -> bool:
+        output = self._run(cluster, "read", attribute)
 
         match = re.search(
-            r"\bOnOff:\s*(true|false)\b",
+            rf"\b{re.escape(label)}:\s*(true|false)\b",
             output,
             re.IGNORECASE,
         )
@@ -85,6 +88,9 @@ class MatterController:
             raise RuntimeError(output)
 
         return match.group(1).lower() == "true"
+
+    def get_window_contact_closed(self) -> bool:
+        return self._read_bool("booleanstate", "state-value", "StateValue")
 
     def set_color(self, hue, saturation=254):
         if not 0 <= hue <= 254:
