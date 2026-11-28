@@ -138,17 +138,18 @@ ARM64 target support and native build dependencies must be confirmed on the VM; 
 
 ## 5. Matter testbed: color-changing light
 
-### Device implementation status
+### Device Implementation Status
 
-| Device | Planned operations | Status |
-| --- | --- | --- |
-| Color-changing light | On/off, hue, saturation, brightness, readback | Complete (Windows/WSL2) |
-| Smart plug | On/off, readback | Pending |
+| Device | Supported Operations | Status |
+|---|---|---|
+| Color-changing light | On/off, color, saturation, brightness | Complete |
+| Smart plug | On/off, state readback | Complete |
 | Thermostat | Temperature, target temperature, mode | Pending |
-| Door lock | Lock/unlock, read state | Pending |
-| Speaker | Volume, mute, on/off where supported | Pending |
-| Camera | Enable/disable simulated camera | Pending |
+| Door lock | Lock/unlock | Pending |
+| Speaker | Volume, mute, on/off | Pending |
+| Camera | On/off | Pending |
 | Window contact sensor | Read-only open/closed state | Pending |
+
 
 The existing lighting executable already provides OnOff, LevelControl and ColorControl on endpoint 1; no additional lighting build is required.
 
@@ -214,6 +215,172 @@ matter levelcontrol read current-level 1 1
 
 Expected final readback: hue 170, saturation 254, level 127. Hue, saturation and level use Matter's 0–254 scale (subject to device limits). The dashboard brightness operation uses `move-to-level` rather than `move-to-level-with-on-off` to keep power and brightness operations separate.
 
+## Smart Plug Implementation
+
+The smart plug uses the Matter SDK's All-Devices App,
+which supports configuring different virtual Matter device
+types at runtime.
+
+### Build the All-Devices App
+
+Inside Ubuntu:
+
+```bash
+cd ~/projects/connectedhomeip
+source scripts/activate.sh
+
+./scripts/build/build_examples.py \
+    --ninja-jobs 4 \
+    --target linux-x64-all-devices-clang \
+    build
+```
+
+Verify the executable:
+
+```bash
+ls -lh out/linux-x64-all-devices-clang/all-devices-app
+```
+
+View the supported virtual device types:
+
+```bash
+./out/linux-x64-all-devices-clang/all-devices-app --help
+```
+
+This build has been tested on x86_64 Ubuntu under Windows
+WSL2. Apple Silicon users must verify the appropriate
+ARM64 build target before compiling.
+
+The All-Devices App can also be reused for other planned
+devices, including the thermostat, speaker, and contact sensor.
+
+### Matter Device Configuration
+
+| Configuration | Color-changing light | Smart plug |
+|---|---|---|
+| Node ID | 1 | 2 |
+| Endpoint ID | 1 | 1 |
+| Operational port | 5540 | 5541 |
+| Discriminator | 3840 | 3841 |
+| Storage directory | living-room-light | smart-plug |
+
+Both devices use the same Matter controller credentials
+stored in `~/matter-storage/controller`.
+
+### Prepare Persistent Storage
+
+```bash
+mkdir -p ~/matter-storage/smart-plug
+chmod 700 ~/matter-storage/smart-plug
+```
+
+### Start the Smart Plug
+
+Keep the color-changing light running. In a separate
+Ubuntu terminal:
+
+```bash
+cd ~/projects/connectedhomeip
+
+./out/linux-x64-all-devices-clang/all-devices-app \
+    --device on-off-plug-in-unit:1 \
+    --KVS "$HOME/matter-storage/smart-plug/chip_kvs" \
+    --port 5541 \
+    --discriminator 3841
+```
+
+Keep this terminal running while using the smart plug.
+
+### Commission the Smart Plug
+
+Using the previously defined `matter()` Bash function:
+
+```bash
+matter pairing onnetwork-long 2 20202021 3841
+```
+
+Commissioning is only required during initial setup or
+when commissioning credentials have been lost or reset.
+
+### Test Smart Plug Operations
+
+```bash
+# Turn on
+matter onoff on 2 1
+
+# Read power state
+matter onoff read on-off 2 1 2>&1 | grep 'OnOff:'
+
+# Turn off
+matter onoff off 2 1
+
+# Read power state
+matter onoff read on-off 2 1 2>&1 | grep 'OnOff:'
+```
+
+Expected results are TRUE after turning on and FALSE
+after turning off.
+
+### Verify Independent Device Operation
+
+```bash
+# Turn on the light and turn off the smart plug
+matter onoff on 1 1
+matter onoff off 2 1
+
+matter onoff read on-off 1 1
+matter onoff read on-off 2 1
+
+# Reverse the device states
+matter onoff off 1 1
+matter onoff on 2 1
+
+matter onoff read on-off 1 1
+matter onoff read on-off 2 1
+```
+
+The two devices should maintain independent power states.
+
+### Test the Python Controller
+
+No additional controller methods are required for the
+smart plug. The existing MatterController supports
+configurable node and endpoint IDs.
+
+From the research repository:
+
+```bash
+cd ~/projects/Who_Hold_the_Keys
+
+uv run python -c "from matter.controller import MatterController; p = MatterController(node_id=2, endpoint_id=1); p.turn_on(); print(p.get_state()); p.turn_off(); print(p.get_state())"
+```
+
+Expected output:
+
+```text
+True
+False
+```
+
+### Smart Plug Dashboard
+
+The Streamlit dashboard supports:
+
+- Turn On and Turn Off controls
+- Manual device state refresh
+- Dynamic smart plug visualization
+- Power status indicator
+- Node and endpoint telemetry
+- Raw Matter attribute inspection
+
+The visualization uses `st.html()` to avoid Markdown
+rendering issues.
+
+The displayed power state is retrieved from the actual
+Matter device through CHIP Tool, not an independent
+dashboard state variable.
+
+
 ## 6. Python controller and Streamlit dashboard
 
 From the research repository:
@@ -260,16 +427,68 @@ Windows: open http://localhost:8501 in the Windows browser. macOS: use a browser
 
 The dashboard supports on/off, preset colors, custom hue and saturation, brightness, a dynamic bulb visualization, raw Matter attributes, manual refresh and sidebar placeholders for planned devices. Test all controls and confirm the displayed state agrees with CHIP Tool readback. The visualization uses actual Matter attributes rather than an independent mock state.
 
-### Architecture and limitations
+## Current Matter Architecture
 
 ```text
-Streamlit dashboard -> Python Matter controller -> CHIP Tool -> Matter -> Virtual light
+                Streamlit Dashboard
+                         |
+                Python MatterController
+                         |
+                     CHIP Tool
+                         |
+                   Matter Protocol
+                    /           \
+          Color-changing       Smart Plug
+              Light
+             Node 1             Node 2
+             Port 5540          Port 5541
 ```
 
-- The color-changing light is fully implemented and tested on Windows/WSL2. The other six devices remain pending for this checkpoint.
-- The Matter dashboard does not yet share state with the existing REST/NLIP prototype and is not yet protected by task-scoped authorization middleware.
-- State refresh is manual; color and brightness forms require explicit Apply actions.
-- ARM64 Ubuntu VM compatibility and concurrent device storage isolation still require verification.
+The dashboard uses a centralized device registry and
+separate rendering functions for each device.
+
+### Running the Complete Testbed
+
+Open four Ubuntu terminals:
+
+| Terminal | Purpose | Running continuously |
+|---|---|---|
+| 1 | Color-changing light | Yes |
+| 2 | CHIP Tool controller commands | No |
+| 3 | Smart plug | Yes |
+| 4 | Streamlit dashboard | Yes |
+
+Restart the device applications using their documented
+startup commands. Reuse the existing persistent storage
+directories to preserve commissioning credentials.
+
+Start the dashboard from the research repository:
+
+```bash
+cd ~/projects/Who_Hold_the_Keys
+
+uv run python -m streamlit run dashboard/app.py \
+    --server.address 127.0.0.1
+```
+
+Open http://localhost:8501 in your browser.
+
+Ollama, Lumen, NLIP, and the legacy REST device API are
+not required to operate the Matter dashboard.
+
+### Current Limitations
+
+- Two of seven planned Matter devices are implemented.
+- The remaining five devices are dashboard placeholders.
+- Dashboard state refresh is manual.
+- Matter device controls are not yet integrated with
+  the LLM, NLIP, or task-scoped authorization middleware.
+- Independent light and smart plug operation has been tested.
+- Complete auxiliary storage isolation across simulator
+  processes has not yet been verified.
+- ARM64 Ubuntu compatibility requires further testing.
+- All devices use local development credentials and are
+  intended exclusively for research and simulation.
 
 ## 7. Ollama for the existing NLIP prototype
 

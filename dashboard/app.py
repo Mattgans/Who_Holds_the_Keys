@@ -3,6 +3,11 @@ import colorsys
 import streamlit as st
 from matter.controller import MatterController
 
+
+# ==================================================
+# PAGE CONFIGURATION
+# ==================================================
+
 st.set_page_config(
     page_title="Who Holds the Keys",
     layout="wide",
@@ -11,9 +16,93 @@ st.set_page_config(
 st.title("Who Holds the Keys")
 st.caption("Synthetic Matter Smart Home Testbed")
 
-# Initialize Matter device
-controller = MatterController(node_id=1, endpoint_id=1)
 
+# ==================================================
+# DEVICE CONFIGURATION
+# ==================================================
+
+DEVICES = {
+    "Color-changing light": {
+        "node_id": 1,
+        "endpoint_id": 1,
+        "implemented": True,
+    },
+    "Smart plug": {
+        "node_id": 2,
+        "endpoint_id": 1,
+        "implemented": True,
+    },
+    "Thermostat": {
+        "node_id": 3,
+        "endpoint_id": 1,
+        "implemented": False,
+    },
+    "Door lock": {
+        "node_id": 4,
+        "endpoint_id": 1,
+        "implemented": False,
+    },
+    "Speaker": {
+        "node_id": 5,
+        "endpoint_id": 1,
+        "implemented": False,
+    },
+    "Camera": {
+        "node_id": 6,
+        "endpoint_id": 1,
+        "implemented": False,
+    },
+    "Window contact sensor": {
+        "node_id": 7,
+        "endpoint_id": 1,
+        "implemented": False,
+    },
+}
+
+
+def get_controller(device_name):
+    config = DEVICES[device_name]
+
+    return MatterController(
+        node_id=config["node_id"],
+        endpoint_id=config["endpoint_id"],
+    )
+
+
+# ==================================================
+# SHARED POWER CONTROLS
+# ==================================================
+
+def render_power_controls(controller, prefix):
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        if st.button(
+            "Turn On",
+            key=f"{prefix}_on",
+            use_container_width=True,
+        ):
+            controller.turn_on()
+
+    with col2:
+        if st.button(
+            "Turn Off",
+            key=f"{prefix}_off",
+            use_container_width=True,
+        ):
+            controller.turn_off()
+
+    with col3:
+        st.button(
+            "Refresh",
+            key=f"{prefix}_refresh",
+            use_container_width=True,
+        )
+
+
+# ==================================================
+# DEVICE 1: COLOR-CHANGING LIGHT
+# ==================================================
 
 def render_bulb(is_on, hue, saturation, brightness):
     if is_on:
@@ -23,8 +112,14 @@ def render_bulb(is_on, hue, saturation, brightness):
             brightness / 254,
         )
 
-        color = f"rgb({int(r*255)}, {int(g*255)}, {int(b*255)})"
+        color = (
+            f"rgb({int(r * 255)}, "
+            f"{int(g * 255)}, "
+            f"{int(b * 255)})"
+        )
+
         glow = f"0 0 50px {color}"
+
     else:
         color = "#626773"
         glow = "none"
@@ -45,6 +140,7 @@ def render_bulb(is_on, hue, saturation, brightness):
                 margin: auto;
                 box-shadow: {glow};
             "></div>
+
             <div style="
                 width: 50px;
                 height: 35px;
@@ -52,6 +148,7 @@ def render_bulb(is_on, hue, saturation, brightness):
                 border-radius: 0 0 10px 10px;
                 margin: auto;
             "></div>
+
             <h3 style="color: white;">
                 {"ON" if is_on else "OFF"}
             </h3>
@@ -62,27 +159,15 @@ def render_bulb(is_on, hue, saturation, brightness):
 
 
 def render_color_light():
+    controller = get_controller("Color-changing light")
+
     st.subheader("Living Room Light")
     st.caption("Color-changing light | Node 1 | Endpoint 1")
 
     # Power controls
-    col1, col2, col3 = st.columns(3)
+    render_power_controls(controller, "light")
 
-    with col1:
-        if st.button("Turn On", key="light_on",
-                     use_container_width=True):
-            controller.turn_on()
-
-    with col2:
-        if st.button("Turn Off", key="light_off",
-                     use_container_width=True):
-            controller.turn_off()
-
-    with col3:
-        st.button("Refresh", key="light_refresh",
-                  use_container_width=True)
-
-    # Preset color controls
+    # Color presets
     st.markdown("#### Color presets")
 
     colors = {
@@ -97,7 +182,9 @@ def render_color_light():
 
     columns = st.columns(len(colors))
 
-    for column, (name, values) in zip(columns, colors.items()):
+    for column, (name, values) in zip(
+        columns, colors.items()
+    ):
         with column:
             if st.button(
                 name,
@@ -106,7 +193,7 @@ def render_color_light():
             ):
                 controller.set_color(*values)
 
-    # Retrieve actual device state
+    # Read actual Matter device state
     state = controller.get_light_state()
 
     # Custom color controls
@@ -151,7 +238,7 @@ def render_color_light():
             )
             st.rerun()
 
-    # Visualize confirmed Matter state
+    # Bulb visualization
     render_bulb(
         state["on"],
         state["hue"],
@@ -162,7 +249,7 @@ def render_color_light():
     # Device telemetry
     st.markdown("#### Device telemetry")
 
-    col1, col2, col3 = st.columns(3)
+    col1, col2, col3, col4 = st.columns(4)
 
     col1.metric(
         "Power",
@@ -179,35 +266,248 @@ def render_color_light():
         state["hue"],
     )
 
+    col4.metric(
+        "Saturation",
+        state["saturation"],
+    )
+
     with st.expander("Raw Matter Attributes"):
         st.json(state)
 
 
-# Sidebar device navigation
+# ==================================================
+# DEVICE 2: SMART PLUG
+# ==================================================
+
+
+def render_plug_visual(is_on):
+    color = "#22c55e" if is_on else "#808080"
+    glow = f"0 0 20px {color}" if is_on else "none"
+    status = "ON" if is_on else "OFF"
+
+    st.html(
+        f"""
+        <div style="
+            background-color: #20242b;
+            border-radius: 15px;
+            padding: 35px;
+            text-align: center;
+        ">
+            <div style="
+                width: 140px;
+                height: 190px;
+                background: #eceef0;
+                border-radius: 20px;
+                margin: auto;
+                padding: 20px;
+                box-sizing: border-box;
+            ">
+                <div style="
+                    width: 100px;
+                    height: 100px;
+                    background: #d1d5db;
+                    border-radius: 50%;
+                    margin: auto;
+                    display: flex;
+                    justify-content: center;
+                    align-items: center;
+                    gap: 20px;
+                ">
+                    <div style="
+                        width: 10px;
+                        height: 30px;
+                        background: #333333;
+                        border-radius: 3px;
+                    "></div>
+                    <div style="
+                        width: 10px;
+                        height: 30px;
+                        background: #333333;
+                        border-radius: 3px;
+                    "></div>
+                </div>
+                <div style="
+                    width: 12px;
+                    height: 12px;
+                    background: {color};
+                    box-shadow: {glow};
+                    border-radius: 50%;
+                    margin: 15px auto;
+                "></div>
+                <div style="
+                    color: #626773;
+                    font-size: 10px;
+                    font-weight: bold;
+                ">
+                    SMART PLUG
+                </div>
+            </div>
+            <h3 style="color: white;">
+                {status}
+            </h3>
+        </div>
+        """
+    )
+
+
+
+def render_smart_plug():
+    controller = get_controller("Smart plug")
+
+    st.subheader("Smart Plug")
+    st.caption("On/Off Plug-in Unit | Node 2 | Endpoint 1")
+
+    # Power controls
+    render_power_controls(controller, "plug")
+
+    # Read actual Matter device state
+    is_on = controller.get_state()
+
+    # Smart plug visualization
+    render_plug_visual(is_on)
+
+    # Device telemetry
+    st.markdown("#### Device telemetry")
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric(
+        "Power",
+        "ON" if is_on else "OFF",
+    )
+
+    col2.metric("Node ID", 2)
+    col3.metric("Endpoint ID", 1)
+
+    with st.expander("Raw Matter Attributes"):
+        st.json({
+            "device": "Smart Plug",
+            "device_type": "On/Off Plug-in Unit",
+            "protocol": "Matter",
+            "node_id": 2,
+            "endpoint_id": 1,
+            "on": is_on,
+        })
+
+
+# ==================================================
+# DEVICE 3: THERMOSTAT
+# ==================================================
+
+def render_thermostat():
+    st.subheader("Thermostat")
+    st.info("This device has not been implemented yet.")
+
+
+# ==================================================
+# DEVICE 4: DOOR LOCK
+# ==================================================
+
+def render_door_lock():
+    st.subheader("Door Lock")
+    st.info("This device has not been implemented yet.")
+
+
+# ==================================================
+# DEVICE 5: SPEAKER
+# ==================================================
+
+def render_speaker():
+    st.subheader("Speaker")
+    st.info("This device has not been implemented yet.")
+
+
+# ==================================================
+# DEVICE 6: CAMERA
+# ==================================================
+
+def render_camera():
+    st.subheader("Camera")
+    st.info("This device has not been implemented yet.")
+
+
+# ==================================================
+# DEVICE 7: WINDOW CONTACT SENSOR
+# ==================================================
+
+def render_window_sensor():
+    st.subheader("Window Contact Sensor")
+    st.info("This device has not been implemented yet.")
+
+
+# ==================================================
+# DEVICE ROUTING
+# ==================================================
+
+DEVICE_RENDERERS = {
+    "Color-changing light": render_color_light,
+    "Smart plug": render_smart_plug,
+    "Thermostat": render_thermostat,
+    "Door lock": render_door_lock,
+    "Speaker": render_speaker,
+    "Camera": render_camera,
+    "Window contact sensor": render_window_sensor,
+}
+
+
+# ==================================================
+# SIDEBAR NAVIGATION
+# ==================================================
+
 st.sidebar.title("Smart Home Devices")
 
 device = st.sidebar.radio(
     "Select a device",
-    [
-        "Color-changing light",
-        "Smart plug",
-        "Thermostat",
-        "Door lock",
-        "Speaker",
-        "Camera",
-        "Window contact sensor",
-    ],
+    list(DEVICES.keys()),
 )
 
-try:
-    if device == "Color-changing light":
-        render_color_light()
+st.sidebar.divider()
+
+implemented_count = sum(
+    config["implemented"]
+    for config in DEVICES.values()
+)
+
+total_count = len(DEVICES)
+
+st.sidebar.markdown("### Implementation Progress")
+
+st.sidebar.progress(
+    implemented_count / total_count
+)
+
+st.sidebar.caption(
+    f"{implemented_count} of {total_count} devices implemented"
+)
+
+for name, config in DEVICES.items():
+    if config["implemented"]:
+        st.sidebar.markdown(f":green[●] {name}")
     else:
-        st.subheader(device)
-        st.info("This device has not been implemented yet.")
+        st.sidebar.markdown(f":gray[○] {name}")
+
+
+# ==================================================
+# RENDER SELECTED DEVICE
+# ==================================================
+
+try:
+    DEVICE_RENDERERS[device]()
 
 except Exception as error:
-    st.error("Unable to communicate with the Matter device.")
+    st.error(
+        f"Unable to communicate with {device}."
+    )
 
     with st.expander("Error details"):
         st.code(str(error))
+
+
+# ==================================================
+# FOOTER
+# ==================================================
+
+st.divider()
+st.caption(
+    "Who Holds the Keys | Synthetic Matter Security Testbed"
+)
