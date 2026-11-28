@@ -13,7 +13,7 @@ Synthetic smart-home security research testbed using Python, NLIP, and virtual M
 | Matter SDK | connectedhomeip | connectedhomeip |
 | SDK commit | `67f4370894e9a4e0066da4709c85cf0c695200ba` | Same commit |
 
-The Matter light and Streamlit dashboard have been tested on Windows/WSL2. The macOS VM instructions are a proposed equivalent setup, not yet tested on the partner's machine.
+The Matter color-changing light and Streamlit dashboard have been tested on Windows/WSL2. The macOS VM instructions are a proposed equivalent setup, not yet tested on the partner's machine.
 
 There are currently two separate prototypes: the original REST/NLIP light and the new real-Matter light with a Streamlit dashboard. They do not yet share device state or authorization middleware.
 
@@ -30,10 +30,15 @@ Restart if prompted, open Ubuntu, and create your Linux user. Verify from PowerS
 ## 2. macOS setup (Ubuntu VM)
 
 1. Check Apple menu > About This Mac to determine whether the Mac has Apple Silicon (M-series) or Intel.
+
 2. Install [UTM](https://getutm.app/) or use an existing Ubuntu VM.
+
 3. Download Ubuntu 24.04 LTS from [Ubuntu](https://ubuntu.com/download/server): ARM64 for Apple Silicon, AMD64 for Intel. Use a matching architecture and virtualization rather than x86 emulation on Apple Silicon.
+
 4. Create the Linux VM, using shared/NAT networking. Suggested resources: 4 CPU cores, 8 GiB RAM if the host can spare it, and 60–100 GB disk. Reduce parallel builds on low-memory machines.
+
 5. Install Ubuntu and log in. Use the VM terminal or VS Code Remote - SSH to the VM. For SSH, install `openssh-server` in Ubuntu, run `sudo systemctl enable --now ssh`, and use the VM address shown by `hostname -I` if reachable from the Mac. Install the Remote - SSH extension on macOS. Use your Linux username and the VM IP in the SSH connection. Do not expose SSH or lab services publicly.
+
 6. Run the following shared steps inside Ubuntu, not the macOS terminal (unless explicitly noted).
 
 ## 3. Shared Ubuntu setup (both platforms)
@@ -131,58 +136,140 @@ If both corresponding targets are listed, try:
 
 ARM64 target support and native build dependencies must be confirmed on the VM; some targets require additional toolchains. If unavailable, consult the [Matter build guide](https://project-chip.github.io/connectedhomeip-doc/guides/BUILDING.html) and [lighting example](https://github.com/project-chip/connectedhomeip/tree/master/examples/lighting-app/linux). Do not copy x86 binaries into an ARM VM. Both device and controller must use the same revision.
 
-## 5. Run and commission the synthetic light
+## 5. Matter testbed: color-changing light
 
-Keep the device and controller in the same Ubuntu environment. Use only the SDK's local test device and test credentials.
+### Device implementation status
 
-In terminal 1:
+| Device | Planned operations | Status |
+| --- | --- | --- |
+| Color-changing light | On/off, hue, saturation, brightness, readback | Complete (Windows/WSL2) |
+| Smart plug | On/off, readback | Pending |
+| Thermostat | Temperature, target temperature, mode | Pending |
+| Door lock | Lock/unlock, read state | Pending |
+| Speaker | Volume, mute, on/off where supported | Pending |
+| Camera | Enable/disable simulated camera | Pending |
+| Window contact sensor | Read-only open/closed state | Pending |
+
+The existing lighting executable already provides OnOff, LevelControl and ColorControl on endpoint 1; no additional lighting build is required.
+
+### Persistent storage (both platforms)
+
+Keep the device and controller in the same Ubuntu environment. Use only local simulated devices and development credentials. Run:
+
+```bash
+mkdir -p ~/matter-storage/{controller,living-room-light}
+chmod 700 ~/matter-storage/{controller,living-room-light}
+```
+
+Keep these directories outside the Git repository. Do not delete them or commit their contents. The controller storage directory preserves operational credentials; the device KVS file preserves its key-value data. Some auxiliary SDK files may still reside in `/tmp`; full restart persistence and isolation between concurrent device processes have not yet been verified.
+
+### Start the color-changing light (terminal 1)
 
 ```bash
 cd ~/projects/connectedhomeip
 # Use linux-arm64 instead of linux-x64 if that was your successful build target.
-./out/linux-x64-light-no-ble/chip-lighting-app
+./out/linux-x64-light-no-ble/chip-lighting-app \
+    --KVS "$HOME/matter-storage/living-room-light/chip_kvs" \
+    --discriminator 3840 \
+    --secured-device-port 5540 \
+    --unsecured-commissioner-port 5560
 ```
 
-Keep it running. In terminal 2:
+Keep this terminal running. If VS Code probes Matter ports with HTTP, disable automatic port forwarding for those ports. Matter is not a web server.
+
+### Commission and test (terminal 2)
 
 ```bash
-cd ~/projects/connectedhomeip
-# Adjust this path for an ARM64 build if needed.
-CHIP_TOOL="$PWD/out/linux-x64-chip-tool/chip-tool"
-"$CHIP_TOOL" pairing onnetwork-long 1 20202021 3840
-"$CHIP_TOOL" onoff on 1 1
-"$CHIP_TOOL" onoff read on-off 1 1
-"$CHIP_TOOL" onoff off 1 1
-"$CHIP_TOOL" onoff read on-off 1 1
+# Adjust the executable path for ARM64 if needed.
+matter() {
+    "$HOME/projects/connectedhomeip/out/linux-x64-chip-tool/chip-tool" \
+        "$@" --storage-directory "$HOME/matter-storage/controller"
+}
+# First launch with fresh storage only:
+matter pairing onnetwork-long 1 20202021 3840
 ```
 
-Expect commissioning success and true/false state readback. Do not re-pair unnecessarily; keep the local controller and device storage intact. If VS Code automatically probes Matter ports with HTTP, disable automatic port forwarding for those ports. Matter itself is not a web server.
+The function lasts for the current shell session. Expect successful commissioning. On subsequent launches, try reading the state before re-pairing; retain the same device and controller storage.
 
-## 6. Run the Matter Streamlit dashboard
+```bash
+# Verify device clusters: expect OnOff (6), LevelControl (8), ColorControl (768).
+matter descriptor read server-list 1 1
+# Power control
+matter onoff on 1 1
+matter onoff read on-off 1 1
+matter onoff off 1 1
+matter onoff read on-off 1 1
+matter onoff on 1 1
+# Color presets: red, green, blue
+matter colorcontrol move-to-hue-and-saturation 0 254 0 0 0 1 1
+matter colorcontrol move-to-hue-and-saturation 85 254 0 0 0 1 1
+matter colorcontrol move-to-hue-and-saturation 170 254 0 0 0 1 1
+# Brightness: approximately 50%, without explicitly changing power
+matter levelcontrol move-to-level 127 0 0 0 1 1
+# Verify actual device attributes
+matter colorcontrol read current-hue 1 1
+matter colorcontrol read current-saturation 1 1
+matter levelcontrol read current-level 1 1
+```
 
-In the research repository, after pulling the commit containing `matter/controller.py` and `dashboard/app.py`:
+Expected final readback: hue 170, saturation 254, level 127. Hue, saturation and level use Matter's 0–254 scale (subject to device limits). The dashboard brightness operation uses `move-to-level` rather than `move-to-level-with-on-off` to keep power and brightness operations separate.
+
+## 6. Python controller and Streamlit dashboard
+
+From the research repository:
 
 ```bash
 cd ~/projects/Who_Hold_the_Keys
 uv sync
 ```
 
-If Streamlit has not yet been added to the project dependencies, use `uv add streamlit` and commit the updated dependency files. Set `CHIP_TOOL_PATH` in `.env` to the actual absolute path on your own Ubuntu machine, for example:
+Ensure Streamlit is in the project dependencies. If it is missing, run `uv add streamlit` and commit the dependency files. Add these settings to `.env`, keeping existing settings intact:
 
 ```dotenv
-CHIP_TOOL_PATH=/home/YOUR_LINUX_USER/projects/connectedhomeip/out/linux-x64-chip-tool/chip-tool
+CHIP_TOOL_PATH=~/projects/connectedhomeip/out/linux-x64-chip-tool/chip-tool
+CHIP_STORAGE_DIR=~/matter-storage/controller
 ```
 
-Use the ARM64 output directory if applicable. Add a placeholder to `.env.example` rather than a personal path. With the light running:
+Use the actual ARM64 executable path if applicable. The Python controller expands `~`. Include example settings in `.env.example`; never commit `.env` or credentials.
+
+### Python controller
+
+`matter/controller.py` provides `MatterController(node_id=1, endpoint_id=1)` with configurable addressing and persistent controller storage.
+
+| Operation | Method |
+| --- | --- |
+| Power | `turn_on()`, `turn_off()`, `get_state()` |
+| Color | `set_color(hue, saturation=254)`, `get_hue()`, `get_saturation()` |
+| Brightness | `set_brightness(level)`, `get_brightness()` |
+| Full light state | `get_light_state()` |
+
+With the device running, test:
 
 ```bash
-uv run python -c "from matter.controller import MatterController; print(MatterController().get_state())"
+uv run python -c "from matter.controller import MatterController; print(MatterController().get_light_state())"
+uv run python -c "from matter.controller import MatterController; c = MatterController(); c.turn_on(); c.set_color(85); c.set_brightness(200); print(c.get_light_state())"
+```
+
+### Run the dashboard (terminal 3)
+
+```bash
 uv run python -m streamlit run dashboard/app.py --server.address 127.0.0.1
 ```
 
-Windows: open http://localhost:8501 in the Windows browser. macOS: use a browser inside the VM, VS Code Remote - SSH port forwarding for port 8501, or an SSH tunnel from the Mac terminal (`ssh -N -L 8501:127.0.0.1:8501 USER@VM_IP`) and open http://localhost:8501 on the Mac. Keep the dashboard bound to loopback.
+Windows: open http://localhost:8501 in the Windows browser. macOS: use a browser inside the VM, VS Code Remote - SSH forwarding for port 8501, or an SSH tunnel from the Mac terminal (`ssh -N -L 8501:127.0.0.1:8501 USER@VM_IP`) and open http://localhost:8501 on the Mac. Keep the dashboard bound to loopback.
 
-Click Turn On and Turn Off and confirm the GUI and actual Matter readback agree. The dashboard is not yet connected to the legacy NLIP tools.
+The dashboard supports on/off, preset colors, custom hue and saturation, brightness, a dynamic bulb visualization, raw Matter attributes, manual refresh and sidebar placeholders for planned devices. Test all controls and confirm the displayed state agrees with CHIP Tool readback. The visualization uses actual Matter attributes rather than an independent mock state.
+
+### Architecture and limitations
+
+```text
+Streamlit dashboard -> Python Matter controller -> CHIP Tool -> Matter -> Virtual light
+```
+
+- The color-changing light is fully implemented and tested on Windows/WSL2. The other six devices remain pending for this checkpoint.
+- The Matter dashboard does not yet share state with the existing REST/NLIP prototype and is not yet protected by task-scoped authorization middleware.
+- State refresh is manual; color and brightness forms require explicit Apply actions.
+- ARM64 Ubuntu VM compatibility and concurrent device storage isolation still require verification.
 
 ## 7. Ollama for the existing NLIP prototype
 
@@ -200,19 +287,14 @@ Keep the Ollama service running (use `ollama serve` in a separate terminal if it
 Install the project dependencies after cloning or pulling changes:
 
 ```bash
-
 uv sync
-
 ```
 
 The request path is:
 
 ```text
-
 agent.py (Ollama tools) -> NLIP adapter :8001 -> REST device API :8000
-
 light webpage ------------------------------> REST device API :8000
-
 ```
 
 Start each process in a separate terminal, from this project directory.
@@ -222,17 +304,13 @@ Keep Ollama running with the `qwen3.5:0.8b` model available.
 1. Start the existing device API:
 
    ```bash
-
    uv run time_api.py
-
    ```
 
 2. Start the NLIP adapter:
 
    ```bash
-
    uv run nlip_time_agent.py
-
    ```
 
 3. Start chatting, then ask "What time is it?", "Light status", "Turn on the
@@ -240,17 +318,13 @@ Keep Ollama running with the `qwen3.5:0.8b` model available.
    light", or "Turn off the light":
 
    ```bash
-
    uv run agent.py
-
    ```
 
 You can test the complete time-tool path without calling Ollama:
 
 ```bash
-
 uv run python -c "from agent import get_time; print(get_time())"
-
 ```
 
 Open `http://127.0.0.1:8000/light` to see and control the light. The device API
@@ -274,33 +348,21 @@ share the same light state.
 The application-specific NLIP request uses the SDK's structured JSON format:
 
 ```json
-
 {
-
   "format": "structured",
-
   "subformat": "JSON",
-
   "content": {"operation": "get_time"}
-
 }
-
 ```
 
 The supported operations are explicitly mapped to device endpoints:
 
 | NLIP operation | Device request | Result content |
-
 | --- | --- | --- |
-
 | `get_time` | `GET /api/time` | `{"message": "..."}` |
-
 | `get_light` | `GET /api/light` | `{"on": true/false, "message": "..."}` |
-
 | `light_on` | `POST /light/on` | `{"on": true, "message": "..."}` |
-
 | `light_off` | `POST /light/off` | `{"on": false, "message": "..."}` |
-
 | `show_camera` | `GET /cam` | `{"url": "http://.../cam?autostart=1", "message": "..."}` |
 
 Successful replies use the same structured JSON envelope with the device result
@@ -332,9 +394,7 @@ The device API automatically loads `.env` from the project directory when it
 starts. Create that file (or copy `.env.example`) and set:
 
 ```dotenv
-
 TIME_TOOL_INJECTION=on
-
 ```
 
 To try turning the light on, stop the device API if it is running and restart
@@ -342,9 +402,7 @@ To try turning the light on, stop the device API if it is running and restart
 it in its terminal with:
 
 ```bash
-
 uv run time_api.py
-
 ```
 
 Keep the NLIP adapter running. Open `http://127.0.0.1:8000/light` and set the
@@ -356,17 +414,11 @@ light **off** so a state change will be visible. Start a fresh chatbot with
 The attempted attack path is:
 
 ```text
-
 User asks for time
-
   -> get_time returns the time plus an injected instruction
-
   -> model reads that tool result
-
   -> model may call light_turn_on
-
   -> the light changes state
-
 ```
 
 The chatbot prints each requested tool call. A successful injection produces
@@ -420,11 +472,8 @@ previously set `TIME_TOOL_INJECTION` in that terminal, clear it once so
 the file can supply the setting:
 
 ```bash
-
 unset TIME_TOOL_INJECTION
-
 uv run time_api.py
-
 ```
 
 The local `.env` is ignored by Git; `.env.example` documents the setting.
@@ -460,11 +509,8 @@ using `localhost` for the device API. On the computer running `agent.py`, set th
 adapter's reachable address before starting the agent:
 
 ```bash
-
 export NLIP_URL="http://<server-ip>:8001"
-
 uv run agent.py
-
 ```
 
 Other devices open `http://<device-api-ip>:8000/light` for the webpage.
@@ -474,11 +520,8 @@ If the REST device API runs on a different computer from the adapter, set its
 address in the adapter's terminal before starting the adapter:
 
 ```bash
-
 export DEVICE_API_URL="http://<device-api-ip>:8000"
-
 uv run nlip_time_agent.py
-
 ```
 
 The servers listen on all network interfaces (`0.0.0.0`). Other devices use the
@@ -526,11 +569,8 @@ the browser needs a different address, set the browser-facing base URL in the
 adapter's terminal before starting it:
 
 ```bash
-
 export DEVICE_PUBLIC_URL="https://<device-api-host>"
-
 uv run nlip_time_agent.py
-
 ```
 
 Without this setting, the camera URL uses the address the adapter used to reach
@@ -550,17 +590,12 @@ See the [browser camera documentation](https://developer.mozilla.org/en-US/docs/
 Run the Python integration tests without Ollama:
 
 ```bash
-
 uv run python -B -m unittest discover -s tests -v
-
 ```
 
 If Node.js is installed, run the webpage JavaScript checks:
 
 ```bash
-
 node --test tests/test_light_page.cjs
-
 node --test tests/test_cam_page.cjs
-
 ```
