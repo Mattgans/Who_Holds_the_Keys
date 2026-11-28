@@ -259,6 +259,25 @@ class MatterNlipAgentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unsupported Matter operations"):
                 MatterApplication()
 
+    def test_lumen_dispatch_accepts_valid_color_and_brightness_arguments(self):
+        self.assertEqual(
+            lumen._tool_arguments(
+                "set_light_color",
+                '{"hue": 85, "saturation": 254}',
+            ),
+            {"hue": 85, "saturation": 254},
+        )
+        self.assertEqual(
+            lumen._tool_arguments(
+                "set_light_brightness",
+                '{"level": 127}',
+            ),
+            {"level": 127},
+        )
+
+        with self.assertRaisesRegex(ValueError, "Invalid arguments"):
+            lumen._tool_arguments("set_light_brightness", '{"hue": 85}')
+
     def test_lumen_function_call_dispatches_via_nlip_gateway(self):
         controllers = fake_controllers()
 

@@ -1,5 +1,6 @@
 """Lumen smart-home assistant; all Matter tools are invoked through NLIP."""
 
+import inspect
 import json
 import os
 
@@ -236,11 +237,17 @@ def _assistant_message_dict(message) -> dict:
     raise TypeError("Lumen returned an invalid assistant message")
 
 
-def _tool_arguments(arguments) -> dict:
+def _tool_arguments(name: str, arguments) -> dict:
+    if name not in FUNCTIONS:
+        raise ValueError("Unknown tool")
     if isinstance(arguments, str):
         arguments = json.loads(arguments)
-    if not isinstance(arguments, dict) or arguments:
-        raise ValueError("Matter tools do not accept arguments")
+    if not isinstance(arguments, dict):
+        raise ValueError("Tool arguments must be a JSON object")
+    try:
+        inspect.signature(FUNCTIONS[name]).bind(**arguments)
+    except TypeError as exc:
+        raise ValueError(f"Invalid arguments for {name}: {exc}") from exc
     return arguments
 
 
@@ -266,9 +273,7 @@ def run_turn(
         for call in tool_calls:
             name = call.function.name
             try:
-                arguments = _tool_arguments(call.function.arguments)
-                if name not in FUNCTIONS:
-                    raise ValueError("Unknown tool")
+                arguments = _tool_arguments(name, call.function.arguments)
                 if calls_made >= max_tool_calls:
                     raise RuntimeError("Tool-call limit reached")
                 calls_made += 1
