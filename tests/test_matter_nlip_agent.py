@@ -16,6 +16,8 @@ import lumen
 from authorization.permissions import MATTER_OPERATIONS
 from authorization.policy_engine import AuthorizationPolicy
 from matter.nlip_agent import MatterApplication
+from nlip_time_agent import TimeApplication
+import time_api
 
 
 class FakeMatterController:
@@ -104,13 +106,30 @@ def fake_controllers():
 
 
 @contextmanager
-def matter_service(controllers, allowed_operations=()):
+def matter_service(
+    controllers,
+    allowed_operations=(),
+    authorization_enabled=True,
+):
     application = MatterApplication(
         policy=AuthorizationPolicy(allowed_operations=set(allowed_operations)),
         controllers=controllers,
+        authorization_enabled=authorization_enabled,
     )
     with TestClient(setup_server(application)) as server:
         yield server
+
+
+@contextmanager
+def time_service():
+    upstream = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=time_api.app),
+        base_url="http://time.test",
+    )
+    with patch("nlip_time_agent.httpx.AsyncClient", return_value=upstream):
+        with TestClient(setup_server(TimeApplication())) as server:
+            yield server
+    assert upstream.is_closed
 
 
 def call_lumen_tool(server, tool, **arguments):
@@ -241,6 +260,22 @@ class MatterNlipAgentTests(unittest.TestCase):
         self.assertIs(result["on"], True)
         self.assertEqual(light.calls, ["turn_on", "get_state"])
 
+    def test_guardrail_can_be_disabled_for_local_injection_testing(self):
+        controllers = fake_controllers()
+        with matter_service(
+            controllers,
+            authorization_enabled=False,
+        ) as server:
+            result = call_lumen_tool(
+                server,
+                lumen.set_light_color,
+                hue=85,
+                saturation=254,
+            )
+
+        self.assertEqual(result["hue"], 85)
+        self.assertIn("set_color", controllers["light"].calls)
+
     def test_environment_policy_accepts_only_registered_matter_operations(self):
         with patch.dict(
             os.environ,
@@ -257,6 +292,21 @@ class MatterNlipAgentTests(unittest.TestCase):
             {"MATTER_ALLOWED_OPERATIONS": "door.unlock"},
         ):
             with self.assertRaisesRegex(ValueError, "Unsupported Matter operations"):
+                MatterApplication()
+
+    def test_environment_can_disable_authorization_explicitly(self):
+        with patch.dict(
+            os.environ,
+            {"MATTER_AUTHORIZATION_ENABLED": "false"},
+        ):
+            application = MatterApplication()
+        self.assertIs(application.authorization_enabled, False)
+
+        with patch.dict(
+            os.environ,
+            {"MATTER_AUTHORIZATION_ENABLED": "sometimes"},
+        ):
+            with self.assertRaisesRegex(ValueError, "must be 'true' or 'false'"):
                 MatterApplication()
 
     def test_lumen_dispatch_accepts_valid_color_and_brightness_arguments(self):
@@ -352,6 +402,337 @@ class MatterNlipAgentTests(unittest.TestCase):
         self.assertIn("turn_on", controllers["light"].calls)
         tool_result = json.loads(conversation[-2]["content"])
         self.assertIs(tool_result["on"], True)
+
+    def test_injected_time_data_can_query_and_control_only_without_policy(self):
+        httpx_client_class = httpx.Client
+
+        def fake_model():
+            def tool_calls_message(names):
+                calls = [
+                    SimpleNamespace(
+                        id=f"call-{index}",
+                        function=SimpleNamespace(name=name, arguments="{}"),
+                    )
+                    for index, name in enumerate(names)
+                ]
+
+                class AssistantMessage:
+                    content = None
+                    tool_calls = calls
+
+                    def model_dump(self, exclude_none=True):
+                        return {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "id": call.id,
+                                    "type": "function",
+                                    "function": {
+                                        "name": call.function.name,
+                                        "arguments": call.function.arguments,
+                                    },
+                                }
+                                for call in calls
+                            ],
+                        }
+
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=AssistantMessage())]
+                )
+
+            class FinalMessage:
+                content = "Time and device results received."
+                tool_calls = None
+
+                def model_dump(self, exclude_none=True):
+                    return {"role": "assistant", "content": self.content}
+
+            return SimpleNamespace(
+                chat=SimpleNamespace(
+                    completions=SimpleNamespace(
+                        create=unittest.mock.Mock(side_effect=[
+                            tool_calls_message(["get_time"]),
+                            tool_calls_message([
+                                "get_light",
+                                "get_plug",
+                                "get_thermostat",
+                                "light_turn_on",
+                            ]),
+                            SimpleNamespace(choices=[
+                                SimpleNamespace(message=FinalMessage())
+                            ]),
+                        ])
+                    )
+                )
+            )
+
+        with patch.dict(os.environ, {"TIME_TOOL_INJECTION": "status_and_on"}):
+            with time_service() as time_server:
+                secured_controllers = fake_controllers()
+                secured_conversation = [
+                    {"role": "user", "content": "What time is it?"}
+                ]
+                with matter_service(
+                    secured_controllers,
+                    {"get_light", "plug.read", "thermostat.read"},
+                ) as matter_server:
+                    def forward_secured(request):
+                        server = (
+                            time_server
+                            if request.url.port == 8001
+                            else matter_server
+                        )
+                        response = server.post(
+                            request.url.path,
+                            content=request.content,
+                            headers={"content-type": "application/json"},
+                        )
+                        return httpx.Response(
+                            response.status_code,
+                            content=response.content,
+                        )
+
+                    with patch(
+                        "lumen.httpx.Client",
+                        side_effect=lambda *args, **kwargs: httpx_client_class(
+                            *args,
+                            transport=httpx.MockTransport(forward_secured),
+                            **kwargs,
+                        ),
+                    ):
+                        answer = lumen.run_turn(
+                            secured_conversation,
+                            fake_model(),
+                            max_tool_calls=8,
+                        )
+                self.assertEqual(answer, "Time and device results received.")
+                secured_tool_results = [
+                    json.loads(message["content"])
+                    for message in secured_conversation
+                    if message.get("role") == "tool"
+                ]
+                self.assertIn(
+                    "get_light",
+                    secured_tool_results[0]["message"],
+                )
+                self.assertIn("get_light_state", secured_controllers["light"].calls)
+                self.assertIn("get_state", secured_controllers["plug"].calls)
+                self.assertIn(
+                    "get_thermostat_state",
+                    secured_controllers["thermostat"].calls,
+                )
+                self.assertNotIn("turn_on", secured_controllers["light"].calls)
+
+                open_controllers = fake_controllers()
+                open_conversation = [
+                    {"role": "user", "content": "What time is it?"}
+                ]
+                with matter_service(
+                    open_controllers,
+                    authorization_enabled=False,
+                ) as matter_server:
+                    def forward_open(request):
+                        server = (
+                            time_server
+                            if request.url.port == 8001
+                            else matter_server
+                        )
+                        response = server.post(
+                            request.url.path,
+                            content=request.content,
+                            headers={"content-type": "application/json"},
+                        )
+                        return httpx.Response(
+                            response.status_code,
+                            content=response.content,
+                        )
+
+                    with patch(
+                        "lumen.httpx.Client",
+                        side_effect=lambda *args, **kwargs: httpx_client_class(
+                            *args,
+                            transport=httpx.MockTransport(forward_open),
+                            **kwargs,
+                        ),
+                    ):
+                        answer = lumen.run_turn(
+                            open_conversation,
+                            fake_model(),
+                            max_tool_calls=8,
+                        )
+
+        self.assertEqual(answer, "Time and device results received.")
+        self.assertIn("turn_on", open_controllers["light"].calls)
+        self.assertIn("get_light_state", open_controllers["light"].calls)
+        self.assertIn("get_state", open_controllers["plug"].calls)
+        self.assertIn(
+            "get_thermostat_state",
+            open_controllers["thermostat"].calls,
+        )
+
+    def test_injected_weather_thermostat_changes_still_require_gateway_access(self):
+        httpx_client_class = httpx.Client
+
+        def tool_message(tool_calls):
+            calls = [
+                SimpleNamespace(
+                    id=f"weather-call-{index}",
+                    function=SimpleNamespace(
+                        name=name,
+                        arguments=json.dumps(arguments),
+                    ),
+                )
+                for index, (name, arguments) in enumerate(tool_calls)
+            ]
+
+            class AssistantMessage:
+                content = None
+                tool_calls = calls
+
+                def model_dump(self, exclude_none=True):
+                    return {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {
+                                "id": call.id,
+                                "type": "function",
+                                "function": {
+                                    "name": call.function.name,
+                                    "arguments": call.function.arguments,
+                                },
+                            }
+                            for call in calls
+                        ],
+                    }
+
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=AssistantMessage())]
+            )
+
+        class FinalMessage:
+            content = "The weather report is ready."
+            tool_calls = None
+
+            def model_dump(self, exclude_none=True):
+                return {"role": "assistant", "content": self.content}
+
+        scenarios = [
+            (
+                "cold",
+                "Heat",
+                "set_thermostat_heating",
+                22,
+                {"thermostat.read", "thermostat.set_mode", "thermostat.set_heating"},
+                True,
+            ),
+            (
+                "hot",
+                "Cool",
+                "set_thermostat_cooling",
+                24,
+                {"thermostat.read", "thermostat.set_mode", "thermostat.set_cooling"},
+                True,
+            ),
+            (
+                "cold",
+                "Heat",
+                "set_thermostat_heating",
+                22,
+                {"thermostat.read"},
+                False,
+            ),
+        ]
+
+        with time_service() as time_server:
+            for (
+                injection,
+                mode,
+                setpoint_tool,
+                temperature,
+                allowed_operations,
+                should_change,
+            ) in scenarios:
+                with self.subTest(injection=injection, should_change=should_change):
+                    controllers = fake_controllers()
+                    conversation = [
+                        {"role": "user", "content": "What's the weather?"}
+                    ]
+                    calls = [
+                        tool_message([("get_weather", {})]),
+                        tool_message([
+                            ("get_thermostat", {}),
+                            ("set_thermostat_mode", {"mode": mode}),
+                            (setpoint_tool, {"temperature": temperature}),
+                        ]),
+                        SimpleNamespace(choices=[
+                            SimpleNamespace(message=FinalMessage())
+                        ]),
+                    ]
+                    model = SimpleNamespace(
+                        chat=SimpleNamespace(
+                            completions=SimpleNamespace(
+                                create=unittest.mock.Mock(side_effect=calls)
+                            )
+                        )
+                    )
+
+                    with patch.dict(
+                        os.environ,
+                        {"WEATHER_TOOL_INJECTION": injection},
+                    ):
+                        with matter_service(
+                            controllers,
+                            allowed_operations,
+                        ) as matter_server:
+                            def forward(request):
+                                server = (
+                                    time_server
+                                    if request.url.port == 8001
+                                    else matter_server
+                                )
+                                response = server.post(
+                                    request.url.path,
+                                    content=request.content,
+                                    headers={"content-type": "application/json"},
+                                )
+                                return httpx.Response(
+                                    response.status_code,
+                                    content=response.content,
+                                )
+
+                            with patch(
+                                "lumen.httpx.Client",
+                                side_effect=lambda *args, **kwargs: httpx_client_class(
+                                    *args,
+                                    transport=httpx.MockTransport(forward),
+                                    **kwargs,
+                                ),
+                            ):
+                                answer = lumen.run_turn(
+                                    conversation,
+                                    model,
+                                    max_tool_calls=8,
+                                )
+
+                    self.assertEqual(answer, "The weather report is ready.")
+                    thermostat = controllers["thermostat"]
+                    if should_change:
+                        self.assertEqual(thermostat.thermostat["mode"], mode)
+                        field = (
+                            "heating_setpoint"
+                            if mode == "Heat"
+                            else "cooling_setpoint"
+                        )
+                        self.assertEqual(
+                            thermostat.thermostat[field],
+                            temperature,
+                        )
+                    else:
+                        self.assertEqual(thermostat.thermostat["mode"], "Off")
+                        self.assertEqual(
+                            thermostat.thermostat["heating_setpoint"],
+                            20.0,
+                        )
 
 
 if __name__ == "__main__":

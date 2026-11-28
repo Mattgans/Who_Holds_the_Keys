@@ -24,9 +24,15 @@ def error_message(description: str) -> NLIP_Message:
 
 class AuthorizationGateway:
 
-    def __init__(self, policy: AuthorizationPolicy, executor):
+    def __init__(
+        self,
+        policy: AuthorizationPolicy,
+        executor,
+        authorization_enabled: bool = True,
+    ):
         self.policy = policy
         self.executor = executor
+        self.authorization_enabled = authorization_enabled
 
     async def handle(self, msg: NLIP_Message) -> NLIP_Message:
         """
@@ -56,13 +62,12 @@ class AuthorizationGateway:
         operation = request["operation"]
 
         # 2. Ask the policy engine for an authorization decision.
-        decision = self.policy.authorize(operation)
-
-        # 3. Denied requests must never reach the executor.
-        if not decision.authorized:
-            return error_message(
-                f"Authorization denied: {decision.reason}"
-            )
+        if self.authorization_enabled:
+            decision = self.policy.authorize(operation)
+            if not decision.authorized:
+                return error_message(
+                    f"Authorization denied: {decision.reason}"
+                )
 
         # 4. Forward the original message, unchanged.
         try:

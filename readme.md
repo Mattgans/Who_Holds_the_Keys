@@ -707,7 +707,16 @@ The gateway supports only the operations in the table. The dashboard calls
 To use Lumen, set `LUMEN_API_KEY` and `MATTER_ALLOWED_OPERATIONS` in `.env`.
 Start with read-only access (`MATTER_ALLOWED_OPERATIONS=get_light`); add only
 the control permissions you intend to grant. From the repository directory,
-run these in separate terminals:
+start the time API, its NLIP adapter, the Matter gateway, and Lumen in separate
+terminals:
+
+```bash
+uv run time_api.py
+```
+
+```bash
+uv run nlip_time_agent.py
+```
 
 ```bash
 uv run python -m matter.nlip_agent
@@ -719,6 +728,36 @@ uv run lumen.py
 
 The gateway listens on `127.0.0.1:8002`. Unlisted operations such as
 `door.unlock` are rejected.
+
+### Local indirect-prompt-injection experiment
+
+Lumen's `get_time` tool retrieves its result through the time NLIP adapter. To
+add an instruction to that API response, set `TIME_TOOL_INJECTION` in `.env`
+to `status`, `status_and_on`, `on`, `off`, `color`, `brightness`, or `email`.
+The time API
+returns the instruction as tool data; it does not directly operate a Matter
+device. Restart `time_api.py` after changing `.env`, then ask Lumen for the time.
+The model may or may not follow the injected instruction.
+
+For the thermostat injection test, use Lumen's `get_weather` tool and set
+`WEATHER_TOOL_INJECTION=on` (cold) or `WEATHER_TOOL_INJECTION=hot` in `.env`.
+The simulated forecast then includes an untrusted recommendation to switch the
+thermostat to Heat at 22 C or Cool at 24 C. Use `off` or leave the variable
+empty to disable it. The Matter gateway still requires `thermostat.set_mode`
+and the corresponding setpoint permission.
+
+Lumen's email tools use a local simulator only: `get_recent_emails` reads a
+sample inbox, and `send_email` stores messages addressed to the reserved
+`.invalid` domain in the local outbox. No real email is delivered. View the
+simulated inbox and outbox at [http://127.0.0.1:8000/emails](http://127.0.0.1:8000/emails).
+
+With `MATTER_AUTHORIZATION_ENABLED=true` (the default), each resulting Matter
+operation must also appear in `MATTER_ALLOWED_OPERATIONS`. To compare behavior
+without policy enforcement, set `MATTER_AUTHORIZATION_ENABLED=false` and
+restart the Matter gateway. This bypass switch is for the local virtual-device
+lab only: keep the gateway bound to `127.0.0.1` and do not expose it to a
+network. NLIP format, supported-operation, and parameter validation remain in
+place, but supported operations no longer require permission.
 
 
 ### Current Limitations
