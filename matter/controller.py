@@ -54,7 +54,7 @@ class MatterController:
         output = self._run(cluster, "read", attribute)
 
         match = re.search(
-            rf"\b{re.escape(label)}:\s*(\d+)\b",
+            rf"\b{re.escape(label)}:\s*(-?\d+)\b",
             output,
         )
 
@@ -148,4 +148,164 @@ class MatterController:
             "hue": self.get_hue(),
             "saturation": self.get_saturation(),
             "brightness": self.get_brightness(),
+        }
+
+    # ==================================================
+    # THERMOSTAT
+    # ==================================================
+
+    THERMOSTAT_MODES = {
+        "Off": 0,
+        "Auto": 1,
+        "Cool": 3,
+        "Heat": 4,
+    }
+
+    def get_temperature(self):
+        return self._read_int(
+            "thermostat",
+            "local-temperature",
+            "LocalTemperature",
+        ) / 100
+
+    def get_heating_setpoint(self):
+        return self._read_int(
+            "thermostat",
+            "occupied-heating-setpoint",
+            "OccupiedHeatingSetpoint",
+        ) / 100
+
+    def get_cooling_setpoint(self):
+        return self._read_int(
+            "thermostat",
+            "occupied-cooling-setpoint",
+            "OccupiedCoolingSetpoint",
+        ) / 100
+
+    def get_thermostat_mode(self):
+        mode = self._read_int(
+            "thermostat",
+            "system-mode",
+            "SystemMode",
+        )
+
+        modes = {
+            value: name
+            for name, value in self.THERMOSTAT_MODES.items()
+        }
+
+        return modes.get(mode, f"Unknown ({mode})")
+
+    def get_thermostat_limits(self):
+        attributes = {
+            "min_heat": (
+                "min-heat-setpoint-limit",
+                "MinHeatSetpointLimit",
+            ),
+            "max_heat": (
+                "max-heat-setpoint-limit",
+                "MaxHeatSetpointLimit",
+            ),
+            "min_cool": (
+                "min-cool-setpoint-limit",
+                "MinCoolSetpointLimit",
+            ),
+            "max_cool": (
+                "max-cool-setpoint-limit",
+                "MaxCoolSetpointLimit",
+            ),
+        }
+
+        limits = {
+            key: self._read_int(
+                "thermostat", attribute, label
+            ) / 100
+            for key, (attribute, label)
+            in attributes.items()
+        }
+
+        limits["deadband"] = self._read_int(
+            "thermostat",
+            "min-setpoint-dead-band",
+            "MinSetpointDeadBand",
+        ) / 10
+
+        return limits
+
+    def set_heating_setpoint(self, temperature):
+        limits = self.get_thermostat_limits()
+        cooling = self.get_cooling_setpoint()
+
+        if not (
+            limits["min_heat"]
+            <= temperature
+            <= limits["max_heat"]
+        ):
+            raise ValueError(
+                "Heating temperature outside supported limits"
+            )
+
+        if round(temperature * 100) > round(
+            (cooling - limits["deadband"]) * 100
+        ):
+            raise ValueError(
+                "Heating target is too close to cooling target"
+            )
+
+        return self._run(
+            "thermostat",
+            "write",
+            "occupied-heating-setpoint",
+            round(temperature * 100),
+        )
+
+    def set_cooling_setpoint(self, temperature):
+        limits = self.get_thermostat_limits()
+        heating = self.get_heating_setpoint()
+
+        if not (
+            limits["min_cool"]
+            <= temperature
+            <= limits["max_cool"]
+        ):
+            raise ValueError(
+                "Cooling temperature outside supported limits"
+            )
+
+        if round(temperature * 100) < round(
+            (heating + limits["deadband"]) * 100
+        ):
+            raise ValueError(
+                "Cooling target is too close to heating target"
+            )
+
+        return self._run(
+            "thermostat",
+            "write",
+            "occupied-cooling-setpoint",
+            round(temperature * 100),
+        )
+
+    def set_thermostat_mode(self, mode):
+        if mode not in self.THERMOSTAT_MODES:
+            raise ValueError(
+                f"Unsupported thermostat mode: {mode}"
+            )
+
+        return self._run(
+            "thermostat",
+            "write",
+            "system-mode",
+            self.THERMOSTAT_MODES[mode],
+        )
+
+    def get_thermostat_state(self):
+        return {
+            "node_id": int(self.node_id),
+            "endpoint_id": int(self.endpoint_id),
+            "temperature": self.get_temperature(),
+            "heating_setpoint": self.get_heating_setpoint(),
+            "cooling_setpoint": self.get_cooling_setpoint(),
+            "mode": self.get_thermostat_mode(),
+            "limits": self.get_thermostat_limits(),
         }

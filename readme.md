@@ -13,9 +13,11 @@ Synthetic smart-home security research testbed using Python, NLIP, and virtual M
 | Matter SDK | connectedhomeip | connectedhomeip |
 | SDK commit | `67f4370894e9a4e0066da4709c85cf0c695200ba` | Same commit |
 
-The Matter color-changing light and Streamlit dashboard have been tested on Windows/WSL2. The macOS VM instructions are a proposed equivalent setup, not yet tested on the partner's machine.
+The Matter color-changing light, smart plug, thermostat, and Streamlit dashboard have been tested on Windows/WSL2. The macOS VM instructions are a proposed equivalent setup, not yet tested on the partner's machine.
 
-There are currently two separate prototypes: the original REST/NLIP light and the new real-Matter light with a Streamlit dashboard. They do not yet share device state or authorization middleware.
+There are currently two separate prototypes: the original REST/NLIP light and the real-Matter multi-device testbed with a Streamlit dashboard. They do not yet share device state or authorization middleware.
+
+For a command-only setup and restart guide, see [README_COMMANDS.md](README_COMMANDS.md).
 
 ## 1. Windows setup (WSL2)
 
@@ -144,7 +146,7 @@ ARM64 target support and native build dependencies must be confirmed on the VM; 
 |---|---|---|
 | Color-changing light | On/off, color, saturation, brightness | Complete |
 | Smart plug | On/off, state readback | Complete |
-| Thermostat | Temperature, target temperature, mode | Pending |
+| Thermostat | Temperature readback, heating and cooling setpoints, operating modes | Complete |
 | Door lock | Lock/unlock | Pending |
 | Speaker | Volume, mute, on/off | Pending |
 | Camera | On/off | Pending |
@@ -158,8 +160,8 @@ The existing lighting executable already provides OnOff, LevelControl and ColorC
 Keep the device and controller in the same Ubuntu environment. Use only local simulated devices and development credentials. Run:
 
 ```bash
-mkdir -p ~/matter-storage/{controller,living-room-light}
-chmod 700 ~/matter-storage/{controller,living-room-light}
+mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat}
+chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat}
 ```
 
 Keep these directories outside the Git repository. Do not delete them or commit their contents. The controller storage directory preserves operational credentials; the device KVS file preserves its key-value data. Some auxiliary SDK files may still reside in `/tmp`; full restart persistence and isolation between concurrent device processes have not yet been verified.
@@ -168,6 +170,7 @@ Keep these directories outside the Git repository. Do not delete them or commit 
 
 ```bash
 cd ~/projects/connectedhomeip
+
 # Use linux-arm64 instead of linux-x64 if that was your successful build target.
 ./out/linux-x64-light-no-ble/chip-lighting-app \
     --KVS "$HOME/matter-storage/living-room-light/chip_kvs" \
@@ -181,11 +184,13 @@ Keep this terminal running. If VS Code probes Matter ports with HTTP, disable au
 ### Commission and test (terminal 2)
 
 ```bash
+
 # Adjust the executable path for ARM64 if needed.
 matter() {
     "$HOME/projects/connectedhomeip/out/linux-x64-chip-tool/chip-tool" \
         "$@" --storage-directory "$HOME/matter-storage/controller"
 }
+
 # First launch with fresh storage only:
 matter pairing onnetwork-long 1 20202021 3840
 ```
@@ -193,20 +198,25 @@ matter pairing onnetwork-long 1 20202021 3840
 The function lasts for the current shell session. Expect successful commissioning. On subsequent launches, try reading the state before re-pairing; retain the same device and controller storage.
 
 ```bash
+
 # Verify device clusters: expect OnOff (6), LevelControl (8), ColorControl (768).
 matter descriptor read server-list 1 1
+
 # Power control
 matter onoff on 1 1
 matter onoff read on-off 1 1
 matter onoff off 1 1
 matter onoff read on-off 1 1
 matter onoff on 1 1
+
 # Color presets: red, green, blue
 matter colorcontrol move-to-hue-and-saturation 0 254 0 0 0 1 1
 matter colorcontrol move-to-hue-and-saturation 85 254 0 0 0 1 1
 matter colorcontrol move-to-hue-and-saturation 170 254 0 0 0 1 1
+
 # Brightness: approximately 50%, without explicitly changing power
 matter levelcontrol move-to-level 127 0 0 0 1 1
+
 # Verify actual device attributes
 matter colorcontrol read current-hue 1 1
 matter colorcontrol read current-saturation 1 1
@@ -256,13 +266,13 @@ devices, including the thermostat, speaker, and contact sensor.
 
 ### Matter Device Configuration
 
-| Configuration | Color-changing light | Smart plug |
-|---|---|---|
-| Node ID | 1 | 2 |
-| Endpoint ID | 1 | 1 |
-| Operational port | 5540 | 5541 |
-| Discriminator | 3840 | 3841 |
-| Storage directory | living-room-light | smart-plug |
+| Configuration | Color-changing light | Smart plug | Thermostat |
+|---|---|---|---|
+| Node ID | 1 | 2 | 3 |
+| Endpoint ID | 1 | 1 | 1 |
+| Operational port | 5540 | 5541 | 5542 |
+| Discriminator | 3840 | 3841 | 3842 |
+| Storage directory | living-room-light | smart-plug | thermostat |
 
 Both devices use the same Matter controller credentials
 stored in `~/matter-storage/controller`.
@@ -305,6 +315,7 @@ when commissioning credentials have been lost or reset.
 ### Test Smart Plug Operations
 
 ```bash
+
 # Turn on
 matter onoff on 2 1
 
@@ -324,6 +335,7 @@ after turning off.
 ### Verify Independent Device Operation
 
 ```bash
+
 # Turn on the light and turn off the smart plug
 matter onoff on 1 1
 matter onoff off 2 1
@@ -381,6 +393,130 @@ Matter device through CHIP Tool, not an independent
 dashboard state variable.
 
 
+## Thermostat Implementation
+
+The thermostat reuses the All-Devices App built for the smart plug. No additional compilation is required.
+
+### Device configuration
+
+| Configuration | Value |
+|---|---|
+| Device type | `thermostat` |
+| Node ID | 3 |
+| Endpoint ID | 1 |
+| Operational port | 5542 |
+| Discriminator | 3842 |
+| Thermostat cluster | 513 (0x0201) |
+| Persistent storage | `~/matter-storage/thermostat` |
+
+### Start the thermostat (terminal 5)
+
+```bash
+mkdir -p ~/matter-storage/thermostat
+chmod 700 ~/matter-storage/thermostat
+cd ~/projects/connectedhomeip
+./out/linux-x64-all-devices-clang/all-devices-app \
+    --device thermostat:1 \
+    --KVS "$HOME/matter-storage/thermostat/chip_kvs" \
+    --port 5542 \
+    --discriminator 3842
+```
+
+Keep this terminal running. On ARM64, use the corresponding executable only after successfully building it.
+
+### Commission and test (terminal 2)
+
+```bash
+
+# First launch with fresh storage only:
+matter pairing onnetwork-long 3 20202021 3842
+matter descriptor read server-list 3 1
+matter thermostat read local-temperature 3 1
+matter thermostat read occupied-heating-setpoint 3 1
+matter thermostat read occupied-cooling-setpoint 3 1
+matter thermostat read system-mode 3 1
+matter thermostat read feature-map 3 1
+matter thermostat read control-sequence-of-operation 3 1
+```
+
+| Verified initial attribute | Value |
+|---|---|
+| Local temperature | 25°C (2500) |
+| Heating target | 20°C (2000) |
+| Cooling target | 26°C (2600) |
+| System mode | Off (0) |
+| Feature map | 419 (0x01A3) |
+| Control sequence | 4 |
+| Heating limits | 7–30°C |
+| Cooling limits | 16–32°C |
+
+Matter temperatures use hundredths of a degree Celsius. The minimum setpoint deadband uses tenths of a degree Celsius; its numeric value is read dynamically rather than assumed.
+
+```bash
+matter thermostat read min-heat-setpoint-limit 3 1
+matter thermostat read max-heat-setpoint-limit 3 1
+matter thermostat read min-cool-setpoint-limit 3 1
+matter thermostat read max-cool-setpoint-limit 3 1
+matter thermostat read min-setpoint-dead-band 3 1
+
+matter thermostat write occupied-heating-setpoint 2100 3 1
+matter thermostat write occupied-cooling-setpoint 2500 3 1
+matter thermostat read occupied-heating-setpoint 3 1
+matter thermostat read occupied-cooling-setpoint 3 1
+
+# Heat, Cool, Auto, Off (all tested)
+matter thermostat write system-mode 4 3 1
+matter thermostat read system-mode 3 1
+matter thermostat write system-mode 3 3 1
+matter thermostat read system-mode 3 1
+matter thermostat write system-mode 1 3 1
+matter thermostat read system-mode 3 1
+matter thermostat write system-mode 0 3 1
+matter thermostat read system-mode 3 1
+```
+
+### Python controller and validation (terminal 6)
+
+| Method | Purpose |
+|---|---|
+| `get_temperature()` | Read room temperature |
+| `get_heating_setpoint()` | Read heating target |
+| `get_cooling_setpoint()` | Read cooling target |
+| `get_thermostat_mode()` | Read configured operating mode |
+| `get_thermostat_limits()` | Read limits and deadband |
+| `set_heating_setpoint(temperature)` | Change heating target |
+| `set_cooling_setpoint(temperature)` | Change cooling target |
+| `set_thermostat_mode(mode)` | Change operating mode |
+| `get_thermostat_state()` | Retrieve thermostat state |
+
+The controller uses Celsius internally and checks reported limits and deadband before writing setpoints.
+
+```bash
+cd ~/projects/Who_Hold_the_Keys
+uv run python -c "from matter.controller import MatterController; from pprint import pprint; pprint(MatterController(node_id=3).get_thermostat_state())"
+uv run python -c "from matter.controller import MatterController; t = MatterController(node_id=3); t.set_heating_setpoint(20); print(t.get_heating_setpoint())"
+uv run python -c "from matter.controller import MatterController; t = MatterController(node_id=3); t.set_cooling_setpoint(26); print(t.get_cooling_setpoint())"
+uv run python -c "from matter.controller import MatterController; t = MatterController(node_id=3); t.set_thermostat_mode('Heat'); print(t.get_thermostat_mode())"
+
+# Expected failure: ValueError for an invalid temperature.
+uv run python -c "from matter.controller import MatterController; MatterController(node_id=3).set_heating_setpoint(100)"
+```
+
+### Thermostat dashboard
+
+The tested dashboard supports room temperature readback, Fahrenheit/Celsius display, separate heating and cooling targets, Off/Heat/Cool/Auto modes, dynamically constrained inputs, manual refresh, raw attributes, and an `st.html()` visualization. The displayed mode is not proof that HVAC equipment is actively running. Continuous ambient temperature dynamics have not been verified.
+
+### Proposed authorization permissions
+
+| Permission | Operation |
+|---|---|
+| `thermostat.read` | Retrieve thermostat state |
+| `thermostat.set_heating` | Change heating target |
+| `thermostat.set_cooling` | Change cooling target |
+| `thermostat.set_mode` | Change operating mode |
+
+These permissions are proposed, not enforced by the current dashboard. Controller input validation is not authorization.
+
 ## 6. Python controller and Streamlit dashboard
 
 From the research repository:
@@ -417,7 +553,7 @@ uv run python -c "from matter.controller import MatterController; print(MatterCo
 uv run python -c "from matter.controller import MatterController; c = MatterController(); c.turn_on(); c.set_color(85); c.set_brightness(200); print(c.get_light_state())"
 ```
 
-### Run the dashboard (terminal 3)
+### Run the dashboard (terminal 4)
 
 ```bash
 uv run python -m streamlit run dashboard/app.py --server.address 127.0.0.1
@@ -425,70 +561,55 @@ uv run python -m streamlit run dashboard/app.py --server.address 127.0.0.1
 
 Windows: open http://localhost:8501 in the Windows browser. macOS: use a browser inside the VM, VS Code Remote - SSH forwarding for port 8501, or an SSH tunnel from the Mac terminal (`ssh -N -L 8501:127.0.0.1:8501 USER@VM_IP`) and open http://localhost:8501 on the Mac. Keep the dashboard bound to loopback.
 
-The dashboard supports on/off, preset colors, custom hue and saturation, brightness, a dynamic bulb visualization, raw Matter attributes, manual refresh and sidebar placeholders for planned devices. Test all controls and confirm the displayed state agrees with CHIP Tool readback. The visualization uses actual Matter attributes rather than an independent mock state.
+The dashboard supports light power, color and brightness; smart plug power; thermostat temperature readback, heating and cooling targets, operating modes and Celsius/Fahrenheit display. All three devices have dynamic HTML visualizations, raw attribute inspection and manual refresh. The four remaining devices have sidebar placeholders. Test all controls and confirm the displayed state agrees with CHIP Tool readback. The visualization uses actual Matter attributes rather than an independent mock state.
 
 ## Current Matter Architecture
 
 ```text
-                Streamlit Dashboard
-                         |
-                Python MatterController
-                         |
-                     CHIP Tool
-                         |
-                   Matter Protocol
-                    /           \
-          Color-changing       Smart Plug
-              Light
-             Node 1             Node 2
-             Port 5540          Port 5541
+                 Streamlit Dashboard
+                          |
+                 Python MatterController
+                          |
+                      CHIP Tool
+                          |
+                    Matter Protocol
+                /         |         \
+         Color Light   Smart Plug   Thermostat
+           Node 1        Node 2       Node 3
+          Port 5540     Port 5541    Port 5542
 ```
 
-The dashboard uses a centralized device registry and
-separate rendering functions for each device.
+The dashboard uses a centralized device registry and separate rendering functions. Each device uses a separate process, discriminator, operational port and KVS path; all share controller storage. Auxiliary SDK files may still be shared.
 
 ### Running the Complete Testbed
 
-Open four Ubuntu terminals:
+| Terminal | Purpose | Working directory | Keep running |
+|---|---|---|---|
+| 1 | Color-changing light | connectedhomeip | Yes |
+| 2 | CHIP Tool commands | connectedhomeip | As needed |
+| 3 | Smart plug | connectedhomeip | Yes |
+| 4 | Streamlit dashboard | Who_Hold_the_Keys | Yes |
+| 5 | Thermostat | connectedhomeip | Yes |
+| 6 | Python testing and Git | Who_Hold_the_Keys | As needed |
 
-| Terminal | Purpose | Running continuously |
-|---|---|---|
-| 1 | Color-changing light | Yes |
-| 2 | CHIP Tool controller commands | No |
-| 3 | Smart plug | Yes |
-| 4 | Streamlit dashboard | Yes |
-
-Restart the device applications using their documented
-startup commands. Reuse the existing persistent storage
-directories to preserve commissioning credentials.
-
-Start the dashboard from the research repository:
+Restart the three device processes using their documented startup commands and reuse existing storage. Define `matter()` in terminal 2 again if opening a new shell. Commission only when needed; try reads first after a restart.
 
 ```bash
 cd ~/projects/Who_Hold_the_Keys
-
-uv run python -m streamlit run dashboard/app.py \
-    --server.address 127.0.0.1
+uv run python -m streamlit run dashboard/app.py --server.address 127.0.0.1
 ```
 
-Open http://localhost:8501 in your browser.
-
-Ollama, Lumen, NLIP, and the legacy REST device API are
-not required to operate the Matter dashboard.
+Open http://localhost:8501. Ollama, Lumen, NLIP and the legacy REST API are not required for the Matter dashboard. Run Python and uv commands from the research repository, not connectedhomeip.
 
 ### Current Limitations
 
-- Two of seven planned Matter devices are implemented.
-- The remaining five devices are dashboard placeholders.
-- Dashboard state refresh is manual.
-- Matter device controls are not yet integrated with
-  the LLM, NLIP, or task-scoped authorization middleware.
-- Independent light and smart plug operation has been tested.
-- Complete auxiliary storage isolation across simulator
-  processes has not yet been verified.
+- Three of seven planned devices are implemented; four are dashboard placeholders.
+- Dashboard refresh is manual.
+- LLM, NLIP and task-scoped authorization are not yet integrated with Matter controls.
+- Continuous thermostat temperature dynamics have not been verified; multiple attribute reads may add latency.
+- Independent light and smart plug operation has been tested; complete auxiliary storage isolation and restart persistence have not been verified.
 - ARM64 Ubuntu compatibility requires further testing.
-- All devices use local development credentials and are
-  intended exclusively for research and simulation.
+- Local development credentials are intended only for isolated research and simulation.
 
 ## 7. Ollama for the existing NLIP prototype
 
