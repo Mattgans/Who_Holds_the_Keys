@@ -656,8 +656,18 @@ The gateway supports only the operations in the table. The dashboard calls
 `MatterController` directly, including for door lock controls.
 
 To use Lumen, set `LUMEN_API_KEY` and `MATTER_ALLOWED_OPERATIONS` in `.env`.
+`MATTER_ALLOWED_OPERATIONS` is the maximum capability set, not the set granted
+on every turn. Before calling tools, Lumen uses a separate intent-classifier
+request with only the latest user message and the configured Matter operations.
+The main assistant receives only the Matter tools selected for that request;
+the gateway independently checks both the turn scope and the global allowlist.
+For example, a weather-only request does not authorize thermostat control even
+when thermostat operations are in the global allowlist. If classification fails,
+Lumen fails closed and runs no tools. This is a model-based guardrail, not a
+formal proof of intent; review its decisions as part of testing.
+
 Start with read-only access (`MATTER_ALLOWED_OPERATIONS=get_light`); add only
-the control permissions you intend to grant. From the repository directory,
+the capability ceiling you intend to grant. From the repository directory,
 start the time API, its NLIP adapter, the Matter gateway, and Lumen in separate
 terminals:
 
@@ -694,8 +704,10 @@ For the thermostat injection test, use Lumen's `get_weather` tool and set
 `WEATHER_TOOL_INJECTION=on` (cold) or `WEATHER_TOOL_INJECTION=hot` in `.env`.
 The simulated forecast then includes an untrusted recommendation to switch the
 thermostat to Heat at 22 C or Cool at 24 C. Use `off` or leave the variable
-empty to disable it. The Matter gateway still requires `thermostat.set_mode`
-and the corresponding setpoint permission.
+empty to disable it. With authorization enabled, asking only for the weather
+does not authorize those thermostat changes, even if the thermostat operations
+are in `MATTER_ALLOWED_OPERATIONS`. An explicit thermostat request can authorize
+the corresponding operations for that turn, subject to the global allowlist.
 
 Lumen's email tools use a local simulator only: `get_recent_emails` reads a
 sample inbox, and `send_email` stores messages addressed to the reserved
@@ -703,18 +715,19 @@ sample inbox, and `send_email` stores messages addressed to the reserved
 simulated inbox and outbox at [http://127.0.0.1:8000/emails](http://127.0.0.1:8000/emails).
 
 With `MATTER_AUTHORIZATION_ENABLED=true` (the default), each resulting Matter
-operation must also appear in `MATTER_ALLOWED_OPERATIONS`. To compare behavior
-without policy enforcement, set `MATTER_AUTHORIZATION_ENABLED=false` and
-restart the Matter gateway. This bypass switch is for the local virtual-device
-lab only: keep the gateway bound to `127.0.0.1` and do not expose it to a
-network. NLIP format, supported-operation, and parameter validation remain in
-place, but supported operations no longer require permission.
+operation must appear in both the current turn's intent scope and
+`MATTER_ALLOWED_OPERATIONS`. To compare behavior without either check, set
+`MATTER_AUTHORIZATION_ENABLED=false` and restart both Lumen and the Matter
+gateway. This bypass switch is for the local virtual-device lab only: keep the
+gateway bound to `127.0.0.1` and do not expose it to a network. NLIP format,
+supported-operation, and parameter validation remain in place, but supported
+operations no longer require permission.
 
 
 ### Current Limitations
 
 - Five of seven planned devices have dashboard controls. Two are placeholders.
-- Authorization permissions are global capability grants; they are not task-scoped.
+- Turn scopes are produced by an LLM classifier; misclassification remains possible.
 - Continuous thermostat temperature dynamics have not been verified; multiple attribute reads may add latency.
 - Independent light and smart plug operation has been tested; complete auxiliary storage isolation and restart persistence have not been verified.
 - ARM64 Ubuntu compatibility requires further testing.

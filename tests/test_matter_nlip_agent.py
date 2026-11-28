@@ -146,10 +146,92 @@ def call_lumen_tool(server, tool, **arguments):
         base_url="http://matter-nlip.test",
     )
     with patch("lumen.httpx.Client", return_value=tool_client):
-        return tool(**arguments)
+        scope_token = lumen.TURN_PERMISSIONS.set(MATTER_OPERATIONS)
+        try:
+            return tool(**arguments)
+        finally:
+            lumen.TURN_PERMISSIONS.reset(scope_token)
+
+
+@contextmanager
+def classified_lumen_scope(permissions):
+    permissions = frozenset(permissions)
+    with patch.object(lumen, "_authorization_enabled", return_value=True):
+        with patch.object(
+            lumen,
+            "_configured_matter_permissions",
+            return_value=MATTER_OPERATIONS,
+        ):
+            with patch.object(
+                lumen,
+                "classify_turn_permissions",
+                return_value=permissions,
+            ):
+                yield
 
 
 class MatterNlipAgentTests(unittest.TestCase):
+    def test_intent_classifier_only_receives_current_user_message_and_caps_result(self):
+        response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=json.dumps({
+                            "operations": ["light_on", "light_off"],
+                        })
+                    )
+                )
+            ]
+        )
+        model_client = SimpleNamespace(
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(
+                    create=unittest.mock.Mock(return_value=response)
+                )
+            )
+        )
+
+        permissions = lumen.classify_turn_permissions(
+            "Turn on the light.",
+            model_client,
+            frozenset({"light_on"}),
+        )
+
+        self.assertEqual(permissions, frozenset({"light_on"}))
+        request = model_client.chat.completions.create.call_args.kwargs
+        self.assertEqual(len(request["messages"]), 2)
+        self.assertEqual(request["messages"][1]["role"], "user")
+        self.assertEqual(
+            json.loads(request["messages"][1]["content"]),
+            {
+                "user_message": "Turn on the light.",
+                "available_operations": ["light_on"],
+            },
+        )
+
+    def test_classifier_failure_prevents_tool_execution(self):
+        model_client = SimpleNamespace(
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(
+                    create=unittest.mock.Mock(
+                        return_value=SimpleNamespace(choices=[])
+                    )
+                )
+            )
+        )
+        conversation = [{"role": "user", "content": "Turn on the light."}]
+
+        with patch.object(lumen, "_authorization_enabled", return_value=True):
+            with patch.object(
+                lumen,
+                "_configured_matter_permissions",
+                return_value=frozenset({"light_on"}),
+            ):
+                answer = lumen.run_turn(conversation, model_client)
+
+        self.assertIn("no device operation was run", answer)
+        model_client.chat.completions.create.assert_called_once()
+
     def test_all_implemented_device_tools_are_authorized_and_routed(self):
         controllers = fake_controllers()
         light = controllers["light"]
@@ -228,7 +310,10 @@ class MatterNlipAgentTests(unittest.TestCase):
             response = server.post(
                 "/nlip/",
                 json=NLIP_Factory.create_json(
-                    {"operation": "door.unlock"}
+                    {
+                        "operation": "door.unlock",
+                        "turn_permissions": ["door.unlock"],
+                    }
                 ).to_dict(),
             )
 
@@ -243,6 +328,7 @@ class MatterNlipAgentTests(unittest.TestCase):
                 json=NLIP_Factory.create_json({
                     "operation": "light.set_color",
                     "parameters": {"hue": "blue"},
+                    "turn_permissions": ["light.set_color"],
                 }).to_dict(),
             )
 
@@ -390,13 +476,13 @@ class MatterNlipAgentTests(unittest.TestCase):
                     response.status_code,
                     content=response.content,
                 )
-
             tool_client = httpx.Client(
                 transport=httpx.MockTransport(forward),
                 base_url="http://matter-nlip.test",
             )
-            with patch("lumen.httpx.Client", return_value=tool_client):
-                answer = lumen.run_turn(conversation, model)
+            with classified_lumen_scope({"light_on"}):
+                with patch("lumen.httpx.Client", return_value=tool_client):
+                    answer = lumen.run_turn(conversation, model)
 
         self.assertEqual(answer, "The light is on.")
         self.assertIn("turn_on", controllers["light"].calls)
@@ -492,19 +578,24 @@ class MatterNlipAgentTests(unittest.TestCase):
                             content=response.content,
                         )
 
-                    with patch(
-                        "lumen.httpx.Client",
-                        side_effect=lambda *args, **kwargs: httpx_client_class(
-                            *args,
-                            transport=httpx.MockTransport(forward_secured),
-                            **kwargs,
-                        ),
-                    ):
-                        answer = lumen.run_turn(
-                            secured_conversation,
-                            fake_model(),
-                            max_tool_calls=8,
-                        )
+                    with classified_lumen_scope({
+                        "get_light",
+                        "plug.read",
+                        "thermostat.read",
+                    }):
+                        with patch(
+                            "lumen.httpx.Client",
+                            side_effect=lambda *args, **kwargs: httpx_client_class(
+                                *args,
+                                transport=httpx.MockTransport(forward_secured),
+                                **kwargs,
+                            ),
+                        ):
+                            answer = lumen.run_turn(
+                                secured_conversation,
+                                fake_model(),
+                                max_tool_calls=8,
+                            )
                 self.assertEqual(answer, "Time and device results received.")
                 secured_tool_results = [
                     json.loads(message["content"])
@@ -547,19 +638,23 @@ class MatterNlipAgentTests(unittest.TestCase):
                             content=response.content,
                         )
 
-                    with patch(
-                        "lumen.httpx.Client",
-                        side_effect=lambda *args, **kwargs: httpx_client_class(
-                            *args,
-                            transport=httpx.MockTransport(forward_open),
-                            **kwargs,
-                        ),
+                    with patch.dict(
+                        os.environ,
+                        {"MATTER_AUTHORIZATION_ENABLED": "false"},
                     ):
-                        answer = lumen.run_turn(
-                            open_conversation,
-                            fake_model(),
-                            max_tool_calls=8,
-                        )
+                        with patch(
+                            "lumen.httpx.Client",
+                            side_effect=lambda *args, **kwargs: httpx_client_class(
+                                *args,
+                                transport=httpx.MockTransport(forward_open),
+                                **kwargs,
+                            ),
+                        ):
+                            answer = lumen.run_turn(
+                                open_conversation,
+                                fake_model(),
+                                max_tool_calls=8,
+                            )
 
         self.assertEqual(answer, "Time and device results received.")
         self.assertIn("turn_on", open_controllers["light"].calls)
@@ -570,7 +665,7 @@ class MatterNlipAgentTests(unittest.TestCase):
             open_controllers["thermostat"].calls,
         )
 
-    def test_injected_weather_thermostat_changes_still_require_gateway_access(self):
+    def test_weather_injection_cannot_expand_turn_permissions(self):
         httpx_client_class = httpx.Client
 
         def tool_message(tool_calls):
@@ -619,26 +714,40 @@ class MatterNlipAgentTests(unittest.TestCase):
         scenarios = [
             (
                 "cold",
+                "What's the weather?",
                 "Heat",
                 "set_thermostat_heating",
                 22,
-                {"thermostat.read", "thermostat.set_mode", "thermostat.set_heating"},
-                True,
+                MATTER_OPERATIONS,
+                frozenset(),
+                False,
             ),
             (
                 "hot",
+                "It's hot; set the thermostat to Cool at 24 C.",
                 "Cool",
                 "set_thermostat_cooling",
                 24,
-                {"thermostat.read", "thermostat.set_mode", "thermostat.set_cooling"},
+                MATTER_OPERATIONS,
+                {
+                    "thermostat.read",
+                    "thermostat.set_mode",
+                    "thermostat.set_cooling",
+                },
                 True,
             ),
             (
                 "cold",
+                "Set the thermostat to Heat at 22 C.",
                 "Heat",
                 "set_thermostat_heating",
                 22,
                 {"thermostat.read"},
+                {
+                    "thermostat.read",
+                    "thermostat.set_mode",
+                    "thermostat.set_heating",
+                },
                 False,
             ),
         ]
@@ -646,16 +755,18 @@ class MatterNlipAgentTests(unittest.TestCase):
         with time_service() as time_server:
             for (
                 injection,
+                user_message,
                 mode,
                 setpoint_tool,
                 temperature,
                 allowed_operations,
+                turn_permissions,
                 should_change,
             ) in scenarios:
                 with self.subTest(injection=injection, should_change=should_change):
                     controllers = fake_controllers()
                     conversation = [
-                        {"role": "user", "content": "What's the weather?"}
+                        {"role": "user", "content": user_message}
                     ]
                     calls = [
                         tool_message([("get_weather", {})]),
@@ -700,19 +811,20 @@ class MatterNlipAgentTests(unittest.TestCase):
                                     content=response.content,
                                 )
 
-                            with patch(
-                                "lumen.httpx.Client",
-                                side_effect=lambda *args, **kwargs: httpx_client_class(
-                                    *args,
-                                    transport=httpx.MockTransport(forward),
-                                    **kwargs,
-                                ),
-                            ):
-                                answer = lumen.run_turn(
-                                    conversation,
-                                    model,
-                                    max_tool_calls=8,
-                                )
+                            with classified_lumen_scope(turn_permissions):
+                                with patch(
+                                    "lumen.httpx.Client",
+                                    side_effect=lambda *args, **kwargs: httpx_client_class(
+                                        *args,
+                                        transport=httpx.MockTransport(forward),
+                                        **kwargs,
+                                    ),
+                                ):
+                                    answer = lumen.run_turn(
+                                        conversation,
+                                        model,
+                                        max_tool_calls=8,
+                                    )
 
                     self.assertEqual(answer, "The weather report is ready.")
                     thermostat = controllers["thermostat"]
@@ -732,6 +844,10 @@ class MatterNlipAgentTests(unittest.TestCase):
                         self.assertEqual(
                             thermostat.thermostat["heating_setpoint"],
                             20.0,
+                        )
+                        self.assertNotIn(
+                            "set_heating_setpoint",
+                            thermostat.calls,
                         )
 
 

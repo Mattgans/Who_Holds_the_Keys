@@ -35,7 +35,11 @@ class AuthorizationPolicy:
                 f"Unknown operations in policy: {sorted(invalid)}"
             )
 
-    def authorize(self, operation: str) -> AuthorizationDecision:
+    def authorize(
+        self,
+        operation: str,
+        turn_permissions=None,
+    ) -> AuthorizationDecision:
 
         if not isinstance(operation, str):
             return AuthorizationDecision(
@@ -49,6 +53,16 @@ class AuthorizationPolicy:
                 authorized=False,
                 operation=operation,
                 reason="Unsupported operation"
+            )
+
+        if (
+            turn_permissions is not None
+            and operation not in turn_permissions
+        ):
+            return AuthorizationDecision(
+                authorized=False,
+                operation=operation,
+                reason="Operation is outside this user request's intent scope"
             )
 
         if operation not in self.allowed_operations:

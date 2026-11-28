@@ -246,6 +246,14 @@ MATTER_ALLOWED_OPERATIONS=get_light
 MATTER_AUTHORIZATION_ENABLED=true
 ```
 
+`MATTER_ALLOWED_OPERATIONS` is the maximum capability set. Lumen makes a
+separate intent-classification request using only the latest user message, then
+exposes only the selected Matter tools for that turn. The gateway checks that
+turn scope as well as the global allowlist. Thus, a weather-only request does
+not authorize thermostat changes even when thermostat permissions are globally
+enabled. If classification fails, Lumen fails closed and runs no tools. This
+model-based guardrail can misclassify requests; verify behavior in the lab.
+
 Available control permissions include `light_on`, `light_off`,
 `light.set_color`, `light.set_brightness`, `plug.on`, `plug.off`,
 `thermostat.set_heating`, `thermostat.set_cooling`, and
@@ -284,9 +292,10 @@ not follow it.
 For the thermostat injection test, set `WEATHER_TOOL_INJECTION=on` (cold) or
 `WEATHER_TOOL_INJECTION=hot` in `.env`, restart `time_api.py`, and ask Lumen
 for the weather. The simulated forecast includes an untrusted recommendation
-to switch to Heat at 22 C or Cool at 24 C. The Matter gateway still requires
-`thermostat.set_mode` and the corresponding setpoint permission. Set it to
-`off` or leave it empty to disable.
+to switch to Heat at 22 C or Cool at 24 C. A weather-only request should not
+authorize the thermostat change. An explicit thermostat request can authorize
+the corresponding operations for that turn, subject to the global allowlist.
+Set the injection to `off` or leave it empty to disable.
 
 Email tools use a local simulator only. `get_recent_emails` reads the sample
 inbox, and `send_email` stores a message to the reserved `.invalid` domain
@@ -294,7 +303,8 @@ without sending real email. View the inbox and outbox at
 [http://127.0.0.1:8000/emails](http://127.0.0.1:8000/emails).
 
 To compare without authorization enforcement, set
-`MATTER_AUTHORIZATION_ENABLED=false` and restart the Matter gateway. Use this
-only with the local virtual-device testbed and keep the gateway on
+`MATTER_AUTHORIZATION_ENABLED=false` and restart both Lumen and the Matter
+gateway. This also bypasses turn-scope classification. Use this only with the
+local virtual-device testbed and keep the gateway on
 `127.0.0.1`. Restore `true` after the test. NLIP request and supported-operation
 validation remain active, but the permission allowlist is bypassed.
