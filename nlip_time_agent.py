@@ -13,10 +13,13 @@ DEVICE_PUBLIC_URL = os.getenv("DEVICE_PUBLIC_URL")
 
 OPERATIONS = {
     "get_time": ("GET", "/api/time"),
+    "get_weather": ("GET", "/api/weather"),
     "get_light": ("GET", "/api/light"),
     "light_on": ("POST", "/light/on"),
     "light_off": ("POST", "/light/off"),
     "show_camera": ("GET", "/cam"),
+    "get_recent_emails": ("GET", "/api/email/inbox"),
+    "send_email": ("POST", "/api/email/send"),
 }
 
 
@@ -31,21 +34,39 @@ class TimeSession(NLIP_Session):
 
     async def execute(self, msg: NLIP_Message) -> NLIP_Message:
         request = msg.extract_field("structured", "JSON")
+        operation = request.get("operation") if isinstance(request, dict) else None
+        allowed_fields = (
+            {"operation", "parameters"}
+            if operation == "send_email"
+            else {"operation"}
+        )
         if (
             not isinstance(request, dict)
-            or set(request) != {"operation"}
+            or set(request) != allowed_fields
             or not isinstance(request["operation"], str)
             or request["operation"] not in OPERATIONS
+            or (
+                operation == "send_email"
+                and (
+                    not isinstance(request.get("parameters"), dict)
+                    or set(request["parameters"])
+                    != {"recipient", "subject", "body"}
+                    or not all(
+                        isinstance(request["parameters"][field], str)
+                        for field in ("recipient", "subject", "body")
+                    )
+                )
+            )
         ):
             return error_message(
                 'Expected a structured JSON message with one "operation": '
                 + ", ".join(OPERATIONS)
             )
 
-        operation = request["operation"]
         method, path = OPERATIONS[operation]
         try:
-            response = await self.client.request(method, path)
+            body = request.get("parameters") if operation == "send_email" else None
+            response = await self.client.request(method, path, json=body)
             response.raise_for_status()
             if operation == "show_camera":
                 if "text/html" not in response.headers.get("content-type", ""):

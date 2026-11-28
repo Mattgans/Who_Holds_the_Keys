@@ -1,6 +1,7 @@
 """NLIP authorization boundary for Matter controller operations."""
 
 import asyncio
+import logging
 import math
 import os
 
@@ -20,6 +21,16 @@ DEVICE_NODE_IDS = {
     "plug": 2,
     "thermostat": 3,
 }
+logger = logging.getLogger(__name__)
+
+
+def _authorization_setting() -> bool:
+    value = os.getenv("MATTER_AUTHORIZATION_ENABLED", "true").strip().lower()
+    if value not in {"true", "false"}:
+        raise ValueError(
+            "MATTER_AUTHORIZATION_ENABLED must be 'true' or 'false'"
+        )
+    return value == "true"
 
 
 def _configured_policy() -> AuthorizationPolicy:
@@ -51,11 +62,17 @@ class MatterApplication(SafeApplication):
         self,
         policy: AuthorizationPolicy | None = None,
         controllers: dict[str, MatterController] | None = None,
+        authorization_enabled: bool | None = None,
     ):
         self.policy = policy if policy is not None else _configured_policy()
         if self.policy.allowed_operations - MATTER_OPERATIONS:
             raise ValueError("Matter policy contains non-Matter operations")
         self.controllers = controllers
+        self.authorization_enabled = (
+            _authorization_setting()
+            if authorization_enabled is None
+            else authorization_enabled
+        )
         self.gateway: AuthorizationGateway | None = None
 
     async def startup(self):
@@ -64,7 +81,16 @@ class MatterApplication(SafeApplication):
                 device: MatterController(node_id=node_id, endpoint_id=1)
                 for device, node_id in DEVICE_NODE_IDS.items()
             }
-        self.gateway = AuthorizationGateway(self.policy, self._execute)
+        if not self.authorization_enabled:
+            logger.warning(
+                "Matter authorization is DISABLED for local lab testing; "
+                "all supported operations will execute"
+            )
+        self.gateway = AuthorizationGateway(
+            self.policy,
+            self._execute,
+            authorization_enabled=self.authorization_enabled,
+        )
 
     async def shutdown(self):
         return None

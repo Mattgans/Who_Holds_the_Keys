@@ -113,3 +113,22 @@ def test_default_policy_denies_request():
 
     assert len(executed) == 0
     assert response.format == "error"
+
+
+def test_disabled_authorization_skips_policy_but_still_executes_supported_request():
+    executed = []
+
+    async def executor(msg):
+        executed.append(msg)
+        return NLIP_Factory.create_json({"message": "Executed"})
+
+    gateway = AuthorizationGateway(
+        AuthorizationPolicy(),
+        executor,
+        authorization_enabled=False,
+    )
+
+    response = asyncio.run(gateway.handle(make_request("light_on")))
+
+    assert len(executed) == 1
+    assert response.format == "structured"
