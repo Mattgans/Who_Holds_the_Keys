@@ -45,10 +45,13 @@ df -h ~
 
 ### x86_64 Ubuntu (tested)
 
+Reuse any executables that are already built.
+
 ```bash
 ./scripts/build/build_examples.py --ninja-jobs 4 --target linux-x64-light-no-ble build
 ./scripts/build/build_examples.py --ninja-jobs 4 --target linux-x64-chip-tool build
 ./scripts/build/build_examples.py --ninja-jobs 4 --target linux-x64-all-devices-clang build
+./scripts/build/build_examples.py --ninja-jobs 4 --target linux-x64-lock-no-ble build
 ```
 
 ### ARM64 Ubuntu (unverified; check targets first)
@@ -68,8 +71,8 @@ df -h ~
 ## 4. Create persistent storage (first time only)
 
 ```bash
-mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat}
-chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat}
+mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker}
+chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker}
 ```
 
 ## 5. Start Matter devices (every session; separate terminals)
@@ -107,6 +110,28 @@ cd ~/projects/connectedhomeip
     --discriminator 3842
 ```
 
+### Terminal 7 — Door lock
+
+```bash
+cd ~/projects/connectedhomeip
+./out/linux-x64-lock-no-ble/chip-lock-app \
+    --KVS "$HOME/matter-storage/door-lock/chip_kvs" \
+    --discriminator 3843 \
+    --secured-device-port 5543 \
+    --unsecured-commissioner-port 5563
+```
+
+### Terminal 8 — Speaker
+
+```bash
+cd ~/projects/connectedhomeip
+./out/linux-x64-all-devices-clang/all-devices-app \
+    --device speaker:1 \
+    --KVS "$HOME/matter-storage/speaker/chip_kvs" \
+    --port 5544 \
+    --discriminator 3844
+```
+
 ## 6. Terminal 2 — Matter controller
 
 ```bash
@@ -123,6 +148,8 @@ matter() {
 matter pairing onnetwork-long 1 20202021 3840
 matter pairing onnetwork-long 2 20202021 3841
 matter pairing onnetwork-long 3 20202021 3842
+matter pairing onnetwork-long 4 20202021 3843
+matter pairing onnetwork-long 5 20202021 3844
 ```
 
 ### Verify connectivity (including after restarts)
@@ -131,7 +158,68 @@ matter pairing onnetwork-long 3 20202021 3842
 matter onoff read on-off 1 1
 matter onoff read on-off 2 1
 matter thermostat read local-temperature 3 1
+matter descriptor read server-list 4 1  # Includes Door Lock cluster 257
+matter doorlock read lock-state 4 1      # Read before commissioning an existing lock
 ```
+
+### Verify door lock controls
+
+```bash
+matter doorlock read require-pinfor-remote-operation 4 1
+matter doorlock read auto-relock-time 4 1
+matter doorlock read feature-map 4 1
+```
+
+Run this test only if `RequirePINforRemoteOperation` reports `FALSE`.
+
+```bash
+matter doorlock unlock-door 4 1 --timedInteractionTimeoutMs 5000
+matter doorlock read lock-state 4 1  # Expected: 2 (Unlocked)
+matter doorlock lock-door 4 1 --timedInteractionTimeoutMs 5000
+matter doorlock read lock-state 4 1  # Expected: 1 (Locked)
+```
+
+### Verify speaker state
+
+```bash
+matter descriptor read server-list 5 1
+matter onoff read on-off 5 1
+matter levelcontrol read current-level 5 1
+matter levelcontrol read min-level 5 1
+matter levelcontrol read max-level 5 1
+```
+
+### Optional speaker sound test on WSLg
+
+Install the audio client packages once.
+
+```bash
+sudo apt update
+sudo apt install libpulse0 pulseaudio-utils
+pactl info
+```
+
+Stop the existing speaker in Terminal 8 and restart with the same KVS and pairing.
+
+```bash
+cd ~/projects/connectedhomeip
+./out/linux-x64-all-devices-clang/all-devices-app \
+    --device speaker:1 --device chime:2 \
+    --KVS "$HOME/matter-storage/speaker/chip_kvs" \
+    --port 5544 --discriminator 3844
+```
+
+In Terminal 2, verify that endpoints 1 and 2 appear, then play the chime.
+
+```bash
+matter descriptor read parts-list 5 0
+matter onoff on 5 1
+matter levelcontrol move-to-level 100 0 0 0 5 1
+matter chime play-chime-sound 5 2 --ChimeID 0
+```
+
+In the dashboard, open **Speaker** and click **Play test chime**. If the controller
+method is missing after a code update, stop and restart Streamlit with the command below.
 
 ## 7. Terminal 4 — Streamlit dashboard (every session)
 

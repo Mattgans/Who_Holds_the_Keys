@@ -145,8 +145,8 @@ ARM64 target support and native build dependencies must be confirmed on the VM; 
 | Color-changing light | On/off, color, saturation, brightness | Complete |
 | Smart plug | On/off, state readback | Complete |
 | Thermostat | Temperature readback, heating and cooling setpoints, operating modes | Complete |
-| Door lock | Lock/unlock | Pending |
-| Speaker | Volume, mute, on/off | Pending |
+| Door lock | Lock, unlock, state readback | Complete |
+| Speaker | On/off, volume level, state readback | Implemented |
 | Camera | On/off | Pending |
 | Window contact sensor | Read-only open/closed state | Pending |
 
@@ -158,8 +158,8 @@ The existing lighting executable already provides OnOff, LevelControl and ColorC
 Keep the device and controller in the same Ubuntu environment. Use only local simulated devices and development credentials. Run:
 
 ```bash
-mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat}
-chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat}
+mkdir -p ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker}
+chmod 700 ~/matter-storage/{controller,living-room-light,smart-plug,thermostat,door-lock,speaker}
 ```
 
 Keep these directories outside the Git repository. Do not delete them or commit their contents. The controller storage directory preserves operational credentials; the device KVS file preserves its key-value data. Some auxiliary SDK files may still reside in `/tmp`; full restart persistence and isolation between concurrent device processes have not yet been verified.
@@ -504,6 +504,56 @@ uv run python -c "from matter.controller import MatterController; MatterControll
 
 The tested dashboard supports room temperature readback, Fahrenheit/Celsius display, separate heating and cooling targets, Off/Heat/Cool/Auto modes, dynamically constrained inputs, manual refresh, raw attributes, and an `st.html()` visualization. The displayed mode is not proof that HVAC equipment is actively running. Continuous ambient temperature dynamics have not been verified.
 
+## Door Lock Implementation
+
+The dedicated lock app runs at node 4, endpoint 1, port 5543, and
+discriminator 3843. See [startup and commissioning commands](readme_commands_only.md)
+for the existing KVS path and build target. After a restart, verify the server
+list includes Door Lock cluster 257 and read `LockState` before considering
+commissioning.
+
+The x86_64 simulator returned `FeatureMap = 32179`, `AutoRelockTime = 60`
+seconds, and `RequirePINforRemoteOperation = FALSE`. The timed unlock and lock
+commands returned states 2 and 1 respectively. The checkout was at
+`2d3eb980` during verification. The existing binaries' build revision was
+unverified.
+
+The controller provides `lock_door()`, `unlock_door()`, `get_lock_state()`,
+and `get_door_lock_state()`. The Front Door Lock dashboard reads the live
+state on each refresh and after each write. State 0 is partially locked, 1 is
+locked, 2 is unlocked, and 3 is unlatched. Null and unrecognized values are
+shown as unknown. The door illustration appears open when Matter reports
+`Unlocked` and closed for other lock states. It represents the reported lock
+state. The dashboard does not read door position. Refresh to see changes from
+the simulator's auto-relock timer.
+The tested write path uses timed interactions with the simulator's existing PIN
+policy. PIN entry is not implemented in the dashboard.
+
+## Speaker Implementation
+
+The All-Devices App runs the speaker on node 5, endpoint 1, port 5544, and
+discriminator 3844. The endpoint reports Speaker device type 34, revision 2,
+with LevelControl, OnOff, and Descriptor. See the
+[quick-start commands](readme_commands_only.md) for storage, startup, and
+first-time commissioning.
+
+CHIP Tool verified on/off and volume changes with readback. The first reads
+returned `OnOff = TRUE`, `CurrentLevel = 100`, and level limits of 1–254.
+The Streamlit page provides on/off controls, manual refresh, and an Apply volume
+form using the device-reported limits. Volume changes are available while the
+speaker is on.
+
+For an audible test, launch the same simulator with `--device chime:2` in
+addition to `--device speaker:1`. The Chime endpoint triggers a built-in sound
+through the simulator's shared audio engine. The Speaker page's **Play test
+chime** button sends the Matter command to endpoint 2. Speaker OnOff and
+LevelControl set the engine's output volume. Audible chime playback was confirmed on WSLg
+after installing the Ubuntu PulseAudio client packages and restarting the
+simulator. See the [optional sound test](readme_commands_only.md#optional-speaker-sound-test-on-wslg).
+Reuse the speaker KVS and existing pairing when adding the Chime endpoint.
+If the dashboard reports a missing `play_test_chime` method after an update,
+restart Streamlit to reload the Python controller.
+
 ## 6. Python controller and Streamlit dashboard
 
 From the research repository:
@@ -560,10 +610,10 @@ The dashboard supports light power, color and brightness; smart plug power; ther
                       CHIP Tool
                           |
                     Matter Protocol
-                /         |         \
-         Color Light   Smart Plug   Thermostat
-           Node 1        Node 2       Node 3
-          Port 5540     Port 5541    Port 5542
+                /         |         |         |         \
+         Color Light   Smart Plug   Thermostat   Door Lock   Speaker
+           Node 1        Node 2       Node 3      Node 4     Node 5
+          Port 5540     Port 5541    Port 5542    Port 5543  Port 5544
 ```
 
 The dashboard uses a centralized device registry and separate rendering functions. Each device uses a separate process, discriminator, operational port and KVS path; all share controller storage. Auxiliary SDK files may still be shared.
@@ -578,8 +628,10 @@ The dashboard uses a centralized device registry and separate rendering function
 | 4 | Streamlit dashboard | Who_Hold_the_Keys | Yes |
 | 5 | Thermostat | connectedhomeip | Yes |
 | 6 | Python testing and Git | Who_Hold_the_Keys | As needed |
+| 7 | Door lock | connectedhomeip | Yes |
+| 8 | Speaker | connectedhomeip | Yes |
 
-Restart the three device processes using their documented startup commands and reuse existing storage. Define `matter()` in terminal 2 again if opening a new shell. Commission only when needed; try reads first after a restart.
+Restart the five device processes using their documented startup commands and reuse existing storage. Define `matter()` in terminal 2 again if opening a new shell. Commission only when needed; try reads first after a restart.
 
 ```bash
 cd ~/projects/Who_Hold_the_Keys
@@ -600,8 +652,8 @@ Open http://localhost:8501. Lumen, NLIP and the legacy REST API are not required
 | `thermostat.set_mode` | Change operating mode |
 
 The NLIP gateway checks these permissions before calling `MatterController`.
-Door lock, speaker, camera, and contact sensor operations are not currently
-supported. The dashboard does not use this authorization boundary.
+The gateway supports only the operations in the table. The dashboard calls
+`MatterController` directly, including for door lock controls.
 
 To use Lumen, set `LUMEN_API_KEY` and `MATTER_ALLOWED_OPERATIONS` in `.env`.
 Start with read-only access (`MATTER_ALLOWED_OPERATIONS=get_light`); add only
@@ -622,7 +674,7 @@ The gateway listens on `127.0.0.1:8002`. Unlisted operations such as
 
 ### Current Limitations
 
-- Three of seven planned devices are implemented; four are dashboard placeholders.
+- Five of seven planned devices have dashboard controls. Two are placeholders.
 - Authorization permissions are global capability grants; they are not task-scoped.
 - Continuous thermostat temperature dynamics have not been verified; multiple attribute reads may add latency.
 - Independent light and smart plug operation has been tested; complete auxiliary storage isolation and restart persistence have not been verified.
