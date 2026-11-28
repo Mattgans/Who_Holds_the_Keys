@@ -41,12 +41,12 @@ DEVICES = {
     "Door lock": {
         "node_id": 4,
         "endpoint_id": 1,
-        "implemented": False,
+        "implemented": True,
     },
     "Speaker": {
         "node_id": 5,
         "endpoint_id": 1,
-        "implemented": False,
+        "implemented": True,
     },
     "Camera": {
         "node_id": 6,
@@ -716,9 +716,91 @@ def render_thermostat():
 # DEVICE 4: DOOR LOCK
 # ==================================================
 
+def render_door_lock_visual(lock_state: int | None):
+    indicator_colors: dict[int | None, str] = {
+        0: "#fbbf24",  # Not fully locked
+        1: "#4ade80",  # Locked
+        2: "#fb923c",  # Unlocked
+        3: "#fbbf24",  # Unlatched
+    }
+    indicator = indicator_colors.get(lock_state, "#94a3b8")
+
+    swing_angle = 58 if lock_state == 2 else 0
+
+    panel_style = (
+        "position: absolute; left: 10%; right: 23%; border: 2px solid #191d23;"
+        "border-radius: 4px; box-shadow: 0 1px #ffffff26, inset 0 2px 6px #0007;"
+    )
+
+    st.html(f"""
+        <div aria-hidden="true" style="display: grid; place-items: center;
+            padding: 26px 16px 20px; border-radius: 16px;
+            background: radial-gradient(ellipse at 50% 10%, #ece5db, #c6bba9);">
+            <div style="box-sizing: border-box; position: relative;
+                width: min(100%, 186px); aspect-ratio: 186 / 286;
+                border: 9px solid #e9e1d4; border-bottom-width: 5px;
+                border-radius: 5px 5px 2px 2px;
+                background: linear-gradient(165deg, #202a33, #46535b 77%, #977c61 78%, #5a4635);
+                box-shadow: 0 11px 22px #36261955, inset 0 0 8px #111820;
+                perspective: 430px;">
+                <div style="position: absolute; inset: 0; border-radius: 2px;
+                    background: linear-gradient(105deg, #35424c, #253039 65%, #202730);
+                    box-shadow: inset 0 0 0 2px #111820;
+                    transform-origin: left center; transform: rotateY({swing_angle}deg);">
+                    <div style="{panel_style} top: 7%; height: 36%;
+                        background: linear-gradient(145deg, #7191a0, #2c4655);
+                        box-shadow: 0 0 0 3px #38454f, inset 0 2px 6px #0007;
+                        display: grid; grid-template-columns: 1fr 1fr; gap: 3px;">
+                        <div style="background: linear-gradient(150deg, #ffffff35, transparent 70%);"></div>
+                        <div style="border-left: 3px solid #26313a;
+                            background: linear-gradient(150deg, #ffffff35, transparent 70%);"></div>
+                    </div>
+                    <div style="{panel_style} top: 49%; height: 17%;"></div>
+                    <div style="{panel_style} top: 72%; height: 21%;"></div>
+                    <div style="position: absolute; top: 44%; right: 5%;
+                        width: 12%; height: 15%; border-radius: 5px;
+                        display: grid; place-items: center; border: 1px solid #707a80;
+                        background: linear-gradient(135deg, #3f464d, #14191e);">
+                        <div style="width: 6px; height: 6px; border-radius: 50%;
+                            background: {indicator}; box-shadow: 0 0 7px {indicator};"></div>
+                    </div>
+                    <div style="position: absolute; top: 62%; right: 5%;
+                        width: 19%; height: 5px; border-radius: 4px;
+                        background: linear-gradient(#eee0c4, #af9160);
+                        box-shadow: 0 2px 3px #14191e;"></div>
+                </div>
+            </div>
+        </div>
+    """)
+
+
 def render_door_lock():
-    st.subheader("Door Lock")
-    st.info("This device has not been implemented yet.")
+    st.subheader("Front Door Lock")
+    controller = get_controller("Door lock")
+    lock, unlock, refresh = st.columns(3)
+    expected_state = None
+
+    if lock.button("Lock", key="door_lock_lock"):
+        controller.lock_door()
+        expected_state = 1
+    if unlock.button("Unlock", key="door_lock_unlock"):
+        controller.unlock_door()
+        expected_state = 2
+    refresh.button("Refresh", key="door_lock_refresh")
+
+    state = controller.get_door_lock_state()
+    if expected_state is not None and state["lock_state"] != expected_state:
+        st.warning("Matter readback did not confirm the requested lock state.")
+
+    render_door_lock_visual(state["lock_state"])
+
+    status, node, endpoint = st.columns(3)
+    status.metric("Lock state", state["status"])
+    node.metric("Node ID", state["node_id"])
+    endpoint.metric("Endpoint ID", state["endpoint_id"])
+
+    with st.expander("Raw Matter Attributes"):
+        st.json({"LockState": state["lock_state"]})
 
 
 # ==================================================
@@ -727,7 +809,54 @@ def render_door_lock():
 
 def render_speaker():
     st.subheader("Speaker")
-    st.info("This device has not been implemented yet.")
+    st.caption("Matter speaker | Node 5 | Endpoint 1")
+    controller = get_controller("Speaker")
+    on, off, refresh = st.columns(3)
+    if on.button("Turn on", key="speaker_on", width="stretch"):
+        controller.turn_on()
+    if off.button("Turn off", key="speaker_off", width="stretch"):
+        controller.turn_off()
+    refresh.button("Refresh", key="speaker_refresh", width="stretch")
+
+    is_on = controller.get_state()
+    level = controller.get_speaker_volume()
+    minimum, maximum = controller.get_speaker_volume_limits()
+
+    with st.container(border=True):
+        power, volume = st.columns(2)
+        power.metric("Power", "On" if is_on else "Off")
+        volume_readback = volume.empty()
+
+        if minimum < maximum:
+            with st.form("speaker_volume_form"):
+                target = st.slider(
+                    "Volume level", min_value=minimum, max_value=maximum,
+                    value=min(maximum, max(minimum, level)), disabled=not is_on,
+                )
+                if st.form_submit_button("Apply volume", disabled=not is_on):
+                    controller.set_speaker_volume(target)
+                    level = controller.get_speaker_volume()
+                    if level != target:
+                        st.warning("Matter readback did not confirm the requested volume.")
+
+        volume_readback.metric("Volume level", f"{level} / {maximum}")
+
+    if st.button("Play test chime", key="speaker_test_chime"):
+        chime = MatterController(node_id=controller.node_id, endpoint_id=2)
+        try:
+            chime.play_test_chime()
+        except RuntimeError as error:
+            if "UNSUPPORTED_ENDPOINT" not in str(error):
+                raise
+            st.warning("Restart the speaker simulator with both device flags, including `--device chime:2`.")
+        else:
+            if is_on:
+                st.success("The simulator accepted the chime command.")
+            else:
+                st.info("The simulator accepted the chime command. The speaker is off.")
+
+    with st.expander("Raw Matter Attributes"):
+        st.json({"OnOff": is_on, "CurrentLevel": level, "MinLevel": minimum, "MaxLevel": maximum})
 
 
 # ==================================================

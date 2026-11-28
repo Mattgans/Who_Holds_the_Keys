@@ -27,13 +27,14 @@ class MatterController:
         if not self.storage_dir.is_dir():
             raise FileNotFoundError(self.storage_dir)
 
-    def _run(self, *args):
+    def _run(self, *args, options=()):
         result = subprocess.run(
             [
                 str(self.chip_tool),
                 *map(str, args),
                 self.node_id,
                 self.endpoint_id,
+                *map(str, options),
                 "--storage-directory",
                 str(self.storage_dir),
             ],
@@ -124,6 +125,9 @@ class MatterController:
                 "Brightness must be between 0 and 254"
             )
 
+        return self._move_to_level(level)
+
+    def _move_to_level(self, level):
         return self._run(
             "levelcontrol",
             "move-to-level",
@@ -149,6 +153,26 @@ class MatterController:
             "saturation": self.get_saturation(),
             "brightness": self.get_brightness(),
         }
+
+    def get_speaker_volume_limits(self) -> tuple[int, int]:
+        return (
+            self._read_int("levelcontrol", "min-level", "MinLevel"),
+            self._read_int("levelcontrol", "max-level", "MaxLevel"),
+        )
+
+    def set_speaker_volume(self, level: int):
+        if type(level) is not int:
+            raise ValueError("Speaker volume must be an integer")
+        minimum, maximum = self.get_speaker_volume_limits()
+        if not minimum <= level <= maximum:
+            raise ValueError(f"Speaker volume must be between {minimum} and {maximum}")
+        return self._move_to_level(level)
+
+    def get_speaker_volume(self) -> int:
+        return self._read_int("levelcontrol", "current-level", "CurrentLevel")
+
+    def play_test_chime(self):
+        return self._run("chime", "play-chime-sound", options=("--ChimeID", 0))
 
     # ==================================================
     # THERMOSTAT
@@ -308,4 +332,35 @@ class MatterController:
             "cooling_setpoint": self.get_cooling_setpoint(),
             "mode": self.get_thermostat_mode(),
             "limits": self.get_thermostat_limits(),
+        }
+
+    def lock_door(self):
+        return self._run(
+            "doorlock", "lock-door",
+            options=("--timedInteractionTimeoutMs", 5000),
+        )
+
+    def unlock_door(self):
+        return self._run(
+            "doorlock", "unlock-door",
+            options=("--timedInteractionTimeoutMs", 5000),
+        )
+
+    def get_lock_state(self) -> int | None:
+        output = self._run("doorlock", "read", "lock-state")
+        match = re.search(r"\bLockState:[ \t]*(-?\d+|null)\b", output, re.IGNORECASE)
+        if not match:
+            raise RuntimeError(f"Unable to read LockState:\n{output}")
+
+        value = match.group(1)
+        return None if value.lower() == "null" else int(value)
+
+    def get_door_lock_state(self):
+        lock_state = self.get_lock_state()
+        labels = {0: "Not fully locked", 1: "Locked", 2: "Unlocked", 3: "Unlatched"}
+        return {
+            "node_id": int(self.node_id),
+            "endpoint_id": int(self.endpoint_id),
+            "lock_state": lock_state,
+            "status": labels.get(lock_state, "Unknown"),
         }
