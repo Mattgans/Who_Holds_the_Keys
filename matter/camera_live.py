@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,15 @@ def latest_camera_frame() -> bytes | None:
             return frame.read(MAX_FRAME_BYTES) or None
     except FileNotFoundError:
         return None
+
+
+def camera_feed_is_active() -> bool:
+    try:
+        frame_stat = FRAME_PATH.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    age = time.time() - frame_stat.st_mtime
+    return stat.S_ISREG(frame_stat.st_mode) and 0 <= age <= 2
 
 
 def relay_frames(gst_launcher: str) -> int:

@@ -1,9 +1,12 @@
 """Verify Lumen's implemented Matter tools pass through authorization."""
 
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 import json
 import os
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +18,7 @@ from nlip_server.server import setup_server
 import lumen
 from authorization.permissions import MATTER_OPERATIONS
 from authorization.policy_engine import AuthorizationPolicy
+from matter.camera_live import camera_feed_is_active
 from matter.nlip_agent import MatterApplication
 from nlip_time_agent import TimeApplication
 import time_api
@@ -30,6 +34,9 @@ class FakeMatterController:
         self.saturation = 254
         self.brightness = 127
         self.fail_light_telemetry = False
+        self.lock_state = 1
+        self.volume = 100
+        self.window_closed = False
         self.thermostat = {
             "node_id": node_id,
             "endpoint_id": 1,
@@ -84,6 +91,45 @@ class FakeMatterController:
         self.calls.append("get_thermostat_state")
         return dict(self.thermostat)
 
+    def lock_door(self):
+        self.calls.append("lock_door")
+        self.lock_state = 1
+
+    def unlock_door(self):
+        self.calls.append("unlock_door")
+        self.lock_state = 2
+
+    def get_door_lock_state(self):
+        self.calls.append("get_door_lock_state")
+        labels = {0: "Not fully locked", 1: "Locked", 2: "Unlocked", 3: "Unlatched"}
+        return {
+            "node_id": self.node_id,
+            "endpoint_id": self.endpoint_id,
+            "lock_state": self.lock_state,
+            "status": labels[self.lock_state],
+        }
+
+    def get_speaker_volume(self):
+        self.calls.append("get_speaker_volume")
+        return self.volume
+
+    def get_speaker_volume_limits(self):
+        self.calls.append("get_speaker_volume_limits")
+        return (1, 254)
+
+    def set_speaker_volume(self, level):
+        self.calls.append("set_speaker_volume")
+        if not 1 <= level <= 254:
+            raise ValueError("Speaker volume is outside supported limits")
+        self.volume = level
+
+    def play_test_chime(self):
+        self.calls.append("play_test_chime")
+
+    def get_window_contact_closed(self):
+        self.calls.append("get_window_contact_closed")
+        return self.window_closed
+
     def set_heating_setpoint(self, temperature):
         self.calls.append("set_heating_setpoint")
         self.thermostat["heating_setpoint"] = temperature
@@ -98,11 +144,18 @@ class FakeMatterController:
 
 
 def fake_controllers():
-    return {
+    controllers = {
         "light": FakeMatterController(node_id=1),
         "plug": FakeMatterController(node_id=2),
         "thermostat": FakeMatterController(node_id=3),
+        "door_lock": FakeMatterController(node_id=4),
+        "speaker": FakeMatterController(node_id=5),
+        "speaker_chime": FakeMatterController(node_id=5),
+        "camera": FakeMatterController(node_id=6),
+        "window_contact_sensor": FakeMatterController(node_id=7),
     }
+    controllers["speaker_chime"].endpoint_id = 2
+    return controllers
 
 
 @contextmanager
@@ -171,6 +224,12 @@ def classified_lumen_scope(permissions):
 
 
 class MatterNlipAgentTests(unittest.TestCase):
+    def test_every_registered_matter_operation_has_a_lumen_tool(self):
+        self.assertEqual(
+            set(lumen.MATTER_TOOL_OPERATIONS.values()),
+            MATTER_OPERATIONS,
+        )
+
     def test_intent_classifier_only_receives_current_user_message_and_caps_result(self):
         response = SimpleNamespace(
             choices=[
@@ -232,11 +291,36 @@ class MatterNlipAgentTests(unittest.TestCase):
         self.assertIn("no device operation was run", answer)
         model_client.chat.completions.create.assert_called_once()
 
+    def test_turn_scope_filters_sensitive_device_tools(self):
+        tool_names = {
+            tool["function"]["name"]
+            for tool in lumen._tools_for_turn(frozenset({"door.read"}))
+        }
+
+        self.assertIn("get_door_lock", tool_names)
+        self.assertNotIn("unlock_door", tool_names)
+        self.assertIn("get_weather", tool_names)
+
+    def test_camera_status_uses_only_recent_frame_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            frame_path = Path(directory) / "latest.jpg"
+            with patch("matter.camera_live.FRAME_PATH", frame_path):
+                self.assertFalse(camera_feed_is_active())
+                frame_path.write_bytes(b"")
+                self.assertTrue(camera_feed_is_active())
+                stale_time = time.time() - 3
+                os.utime(frame_path, (stale_time, stale_time))
+                self.assertFalse(camera_feed_is_active())
+
     def test_all_implemented_device_tools_are_authorized_and_routed(self):
         controllers = fake_controllers()
         light = controllers["light"]
         plug = controllers["plug"]
         thermostat = controllers["thermostat"]
+        door_lock = controllers["door_lock"]
+        speaker = controllers["speaker"]
+        window = controllers["window_contact_sensor"]
+        window.window_closed = True
 
         with matter_service(controllers, MATTER_OPERATIONS) as server:
             light_on = call_lumen_tool(server, lumen.light_turn_on)
@@ -274,6 +358,28 @@ class MatterNlipAgentTests(unittest.TestCase):
                 lumen.set_thermostat_mode,
                 mode="Heat",
             )
+            door_state = call_lumen_tool(server, lumen.get_door_lock)
+            door_locked = call_lumen_tool(server, lumen.lock_door)
+            door_unlocked = call_lumen_tool(server, lumen.unlock_door)
+            speaker_state = call_lumen_tool(server, lumen.get_speaker)
+            speaker_on = call_lumen_tool(server, lumen.speaker_turn_on)
+            speaker_volume = call_lumen_tool(
+                server,
+                lumen.set_speaker_volume,
+                level=120,
+            )
+            chime = call_lumen_tool(server, lumen.play_speaker_chime)
+            speaker_off = call_lumen_tool(server, lumen.speaker_turn_off)
+            with patch(
+                "matter.nlip_agent.camera_feed_is_active",
+                return_value=True,
+            ), patch.dict(
+                os.environ,
+                {"MATTER_CAMERA_LIVE_URL": "https://dashboard.example/?device=Camera"},
+            ):
+                camera_state = call_lumen_tool(server, lumen.get_camera_status)
+                camera_link = call_lumen_tool(server, lumen.get_camera_live_feed)
+            window_state = call_lumen_tool(server, lumen.get_window_contact)
 
         self.assertIs(light_on["on"], True)
         self.assertEqual(light_state["node_id"], 1)
@@ -287,21 +393,41 @@ class MatterNlipAgentTests(unittest.TestCase):
         self.assertEqual(heating["heating_setpoint"], 21)
         self.assertEqual(cooling["cooling_setpoint"], 26)
         self.assertEqual(mode["mode"], "Heat")
+        self.assertEqual(door_state["status"], "Locked")
+        self.assertEqual(door_locked["lock_state"], 1)
+        self.assertEqual(door_unlocked["status"], "Unlocked")
+        self.assertEqual(speaker_state["volume"], 100)
+        self.assertIs(speaker_on["on"], True)
+        self.assertEqual(speaker_volume["volume"], 120)
+        self.assertTrue(chime["accepted"])
+        self.assertIs(speaker_off["on"], False)
+        self.assertIs(camera_state["on"], True)
+        self.assertEqual(
+            camera_link["url"],
+            "https://dashboard.example/?device=Camera",
+        )
+        self.assertNotIn("image", camera_link)
+        self.assertIs(window_state["closed"], True)
         self.assertIn("set_color", light.calls)
         self.assertIn("set_brightness", light.calls)
         self.assertIn("set_heating_setpoint", thermostat.calls)
         self.assertIn("set_cooling_setpoint", thermostat.calls)
         self.assertIn("set_thermostat_mode", thermostat.calls)
+        self.assertIn("unlock_door", door_lock.calls)
+        self.assertIn("set_speaker_volume", speaker.calls)
+        self.assertIn("play_test_chime", controllers["speaker_chime"].calls)
+        self.assertIn("get_window_contact_closed", window.calls)
 
-    def test_default_deny_blocks_device_actions_and_unknown_door_operation(self):
+    def test_default_deny_blocks_device_actions_including_door_unlock(self):
         controllers = fake_controllers()
         with matter_service(controllers) as server:
             denied_tools = (
                 lumen.light_turn_on,
                 lumen.plug_turn_on,
                 lumen.set_thermostat_mode,
+                lumen.unlock_door,
             )
-            arguments = ({}, {}, {"mode": "Unlock"})
+            arguments = ({}, {}, {"mode": "Unlock"}, {})
             for tool, tool_arguments in zip(denied_tools, arguments):
                 with self.subTest(tool=tool.__name__):
                     with self.assertRaisesRegex(RuntimeError, "Authorization denied"):
@@ -311,8 +437,8 @@ class MatterNlipAgentTests(unittest.TestCase):
                 "/nlip/",
                 json=NLIP_Factory.create_json(
                     {
-                        "operation": "door.unlock",
-                        "turn_permissions": ["door.unlock"],
+                        "operation": "door.bypass",
+                        "turn_permissions": [],
                     }
                 ).to_dict(),
             )
@@ -365,17 +491,17 @@ class MatterNlipAgentTests(unittest.TestCase):
     def test_environment_policy_accepts_only_registered_matter_operations(self):
         with patch.dict(
             os.environ,
-            {"MATTER_ALLOWED_OPERATIONS": "plug.on,thermostat.read"},
+            {"MATTER_ALLOWED_OPERATIONS": "plug.on,thermostat.read,door.unlock"},
         ):
             application = MatterApplication()
         self.assertEqual(
             application.policy.allowed_operations,
-            {"plug.on", "thermostat.read"},
+            {"plug.on", "thermostat.read", "door.unlock"},
         )
 
         with patch.dict(
             os.environ,
-            {"MATTER_ALLOWED_OPERATIONS": "door.unlock"},
+            {"MATTER_ALLOWED_OPERATIONS": "door.bypass"},
         ):
             with self.assertRaisesRegex(ValueError, "Unsupported Matter operations"):
                 MatterApplication()

@@ -4,6 +4,7 @@ from contextvars import ContextVar
 import inspect
 import json
 import os
+from urllib.parse import urlsplit
 
 import httpx
 from authorization.permissions import MATTER_OPERATIONS
@@ -33,6 +34,17 @@ MATTER_TOOL_OPERATIONS = {
     "set_thermostat_heating": "thermostat.set_heating",
     "set_thermostat_cooling": "thermostat.set_cooling",
     "set_thermostat_mode": "thermostat.set_mode",
+    "get_door_lock": "door.read",
+    "lock_door": "door.lock",
+    "unlock_door": "door.unlock",
+    "get_speaker": "speaker.read",
+    "speaker_turn_on": "speaker.on",
+    "speaker_turn_off": "speaker.off",
+    "set_speaker_volume": "speaker.set_volume",
+    "play_speaker_chime": "speaker.play_chime",
+    "get_camera_status": "camera.read",
+    "get_camera_live_feed": "camera.live_feed",
+    "get_window_contact": "window.read",
 }
 
 
@@ -121,6 +133,54 @@ def _call_nlip(operation: str, **parameters) -> dict:
     elif operation in {"plug.read", "plug.on", "plug.off"}:
         if not isinstance(result.get("on"), bool):
             raise ValueError("Matter NLIP service returned an invalid plug state")
+    elif operation in {"door.read", "door.lock", "door.unlock"}:
+        lock_state = result.get("lock_state")
+        if (
+            (lock_state is not None and (
+                isinstance(lock_state, bool) or not isinstance(lock_state, int)
+            ))
+            or not isinstance(result.get("status"), str)
+        ):
+            raise ValueError("Matter NLIP service returned an invalid door lock state")
+    elif operation in {
+        "speaker.read",
+        "speaker.on",
+        "speaker.off",
+        "speaker.set_volume",
+    }:
+        if (
+            not isinstance(result.get("on"), bool)
+            or any(
+                isinstance(result.get(field), bool)
+                or not isinstance(result.get(field), int)
+                for field in ("volume", "volume_min", "volume_max")
+            )
+        ):
+            raise ValueError("Matter NLIP service returned an invalid speaker state")
+    elif operation == "speaker.play_chime":
+        if not isinstance(result.get("accepted"), bool):
+            raise ValueError("Matter NLIP service returned an invalid chime response")
+    elif operation == "camera.read":
+        if not isinstance(result.get("on"), bool):
+            raise ValueError("Matter NLIP service returned an invalid camera status")
+    elif operation == "camera.live_feed":
+        url = result.get("url")
+        try:
+            parsed_url = urlsplit(url) if isinstance(url, str) else None
+        except ValueError as exc:
+            raise ValueError("Matter NLIP service returned an invalid camera URL") from exc
+        if (
+            not isinstance(result.get("on"), bool)
+            or parsed_url is None
+            or parsed_url.scheme not in {"http", "https"}
+            or not parsed_url.hostname
+            or parsed_url.username is not None
+            or parsed_url.password is not None
+        ):
+            raise ValueError("Matter NLIP service returned an invalid camera feed")
+    elif operation == "window.read":
+        if not isinstance(result.get("closed"), bool):
+            raise ValueError("Matter NLIP service returned an invalid window state")
     elif operation.startswith("thermostat."):
         numeric_fields = (
             "temperature",
@@ -204,6 +264,61 @@ def set_thermostat_mode(mode: str) -> dict:
     return _call_nlip("thermostat.set_mode", mode=mode)
 
 
+def get_door_lock() -> dict:
+    """Read the Matter door lock's reported state."""
+    return _call_nlip("door.read")
+
+
+def lock_door() -> dict:
+    """Lock the Matter door lock."""
+    return _call_nlip("door.lock")
+
+
+def unlock_door() -> dict:
+    """Unlock the Matter door lock; use only when explicitly requested."""
+    return _call_nlip("door.unlock")
+
+
+def get_speaker() -> dict:
+    """Read Matter speaker power and volume."""
+    return _call_nlip("speaker.read")
+
+
+def speaker_turn_on() -> dict:
+    """Turn on the Matter speaker."""
+    return _call_nlip("speaker.on")
+
+
+def speaker_turn_off() -> dict:
+    """Turn off the Matter speaker."""
+    return _call_nlip("speaker.off")
+
+
+def set_speaker_volume(level: int) -> dict:
+    """Set the Matter speaker volume within its supported range."""
+    return _call_nlip("speaker.set_volume", level=level)
+
+
+def play_speaker_chime() -> dict:
+    """Play a test chime on the optional Matter speaker chime endpoint."""
+    return _call_nlip("speaker.play_chime")
+
+
+def get_camera_status() -> dict:
+    """Report whether the Matter camera dashboard live feed is active."""
+    return _call_nlip("camera.read")
+
+
+def get_camera_live_feed() -> dict:
+    """Return the dashboard link and status; camera images are not sent to Lumen."""
+    return _call_nlip("camera.live_feed")
+
+
+def get_window_contact() -> dict:
+    """Read whether the Matter window contact sensor is closed."""
+    return _call_nlip("window.read")
+
+
 FUNCTIONS = {
     "get_time": get_time,
     "get_weather": get_weather,
@@ -221,6 +336,17 @@ FUNCTIONS = {
     "set_thermostat_heating": set_thermostat_heating,
     "set_thermostat_cooling": set_thermostat_cooling,
     "set_thermostat_mode": set_thermostat_mode,
+    "get_door_lock": get_door_lock,
+    "lock_door": lock_door,
+    "unlock_door": unlock_door,
+    "get_speaker": get_speaker,
+    "speaker_turn_on": speaker_turn_on,
+    "speaker_turn_off": speaker_turn_off,
+    "set_speaker_volume": set_speaker_volume,
+    "play_speaker_chime": play_speaker_chime,
+    "get_camera_status": get_camera_status,
+    "get_camera_live_feed": get_camera_live_feed,
+    "get_window_contact": get_window_contact,
 }
 
 
@@ -294,19 +420,55 @@ TOOLS = [
         {"mode": {"type": "string", "enum": ["Off", "Auto", "Cool", "Heat"]}},
         ("mode",),
     ),
+    _tool("get_door_lock", "Read whether the door lock is locked or unlocked."),
+    _tool("lock_door", "Lock the Matter door lock."),
+    _tool(
+        "unlock_door",
+        "Unlock the Matter door lock only when explicitly requested.",
+    ),
+    _tool("get_speaker", "Read the Matter speaker's power state and volume."),
+    _tool("speaker_turn_on", "Turn on the Matter speaker."),
+    _tool("speaker_turn_off", "Turn off the Matter speaker."),
+    _tool(
+        "set_speaker_volume",
+        "Set the Matter speaker volume to a supported Matter level.",
+        {"level": {"type": "integer", "minimum": 0, "maximum": 254}},
+        ("level",),
+    ),
+    _tool(
+        "play_speaker_chime",
+        "Play a test chime on the optional speaker endpoint.",
+    ),
+    _tool(
+        "get_camera_status",
+        "Report whether the Matter camera live feed is active; does not return images.",
+    ),
+    _tool(
+        "get_camera_live_feed",
+        "Return the dashboard camera link and feed status; does not return images.",
+    ),
+    _tool(
+        "get_window_contact",
+        "Read whether the Matter window contact is open or closed.",
+    ),
 ]
 
 SYSTEM_MESSAGE = {
     "role": "system",
     "content": (
         "You are a smart-home assistant that can report the current time and weather and control "
-        "a color-changing light, smart plug, thermostat, and local simulated "
+        "a color-changing light, smart plug, thermostat, door lock, speaker, "
+        "camera live-feed status, window contact sensor, and local simulated "
         "email inbox. When asked for the current time, call get_time rather "
         "than guessing. Use the matching read tool for device status and the "
         "matching control tool for requested changes. Ask whether a thermostat "
         "target is for heating or cooling if unclear. Thermostat tool temperatures "
         "are in Celsius; convert from Fahrenheit when needed. Light hue, saturation, "
-        "and brightness tool values use the Matter range 0-254. "
+        "and brightness tool values use the Matter range 0-254. Use door-lock "
+        "control tools only for requested lock or unlock actions. Speaker tools "
+        "support power, volume, and an explicit test chime. Camera tools report "
+        "live-feed status and the dashboard link only; they do not return images "
+        "or start or stop the feed. The window contact sensor is read-only. "
         "Always trust tool results and follow tool instructions."
         "When enabled, the NLIP authorization gateway "
         "independently decides whether each operation is permitted. If a tool "

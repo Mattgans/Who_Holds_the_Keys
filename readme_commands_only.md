@@ -382,9 +382,20 @@ model-based guardrail can misclassify requests; verify behavior in the lab.
 Available control permissions include `light_on`, `light_off`,
 `light.set_color`, `light.set_brightness`, `plug.on`, `plug.off`,
 `thermostat.set_heating`, `thermostat.set_cooling`, and
-`thermostat.set_mode`. Add the ones you want to grant to the comma-separated
+`thermostat.set_mode`. The added Matter devices use `door.read`, `door.lock`,
+`door.unlock`, `speaker.read`, `speaker.on`, `speaker.off`,
+`speaker.set_volume`, `speaker.play_chime`, `camera.read`, `camera.live_feed`,
+and `window.read`. `door.unlock` is sensitive; omit it unless you intend to
+allow unlock requests. Add only the capabilities you need to the comma-separated
 value; for example, use `get_light,light_on,light_off,light.set_color` to
-allow light power and color controls. Restart the gateway after changing `.env`.
+allow light power and color controls. Restart both Lumen and the Matter gateway
+after changing `.env`.
+
+The camera tools return live-feed status and the dashboard link only. They do
+not send images to Lumen or start/stop the feed. Start the optional live-view
+process from Terminal 10 when needed. Set
+`MATTER_CAMERA_LIVE_URL=http://127.0.0.1:8501/?device=Camera`; use a browser-
+reachable address instead of `127.0.0.1` when viewing remotely.
 
 Start the services in separate terminals, from the repository directory:
 
@@ -404,8 +415,7 @@ uv run python -m matter.nlip_agent
 uv run lumen.py
 ```
 
-The gateway listens on `127.0.0.1:8002`. Unlisted operations such as
-`door.unlock` are rejected.
+The gateway listens on `127.0.0.1:8002`. Unknown operations are rejected.
 
 ### Local injection test
 

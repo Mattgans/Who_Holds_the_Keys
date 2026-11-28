@@ -992,9 +992,17 @@ DEVICE_RENDERERS = {
 
 st.sidebar.title("Smart Home Devices")
 
+device_names = list(DEVICES)
+requested_device = st.query_params.get("device")
+selected_index = (
+    device_names.index(requested_device)
+    if requested_device in device_names
+    else 0
+)
 device = st.sidebar.radio(
     "Select a device",
-    list(DEVICES.keys()),
+    device_names,
+    index=selected_index,
 )
 
 st.sidebar.divider()

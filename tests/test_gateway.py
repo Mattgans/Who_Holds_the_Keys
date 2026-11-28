@@ -78,6 +78,43 @@ def test_turn_scope_denies_global_permission_outside_user_intent():
     assert "intent scope" in response.content
 
 
+def test_door_unlock_requires_explicit_global_permission():
+    executed = []
+
+    async def executor(msg):
+        executed.append(msg)
+        return NLIP_Factory.create_json({"message": "Door unlocked"})
+
+    gateway = AuthorizationGateway(
+        AuthorizationPolicy(allowed_operations={"door.read"}),
+        executor,
+    )
+
+    response = asyncio.run(gateway.handle(make_request("door.unlock")))
+
+    assert not executed
+    assert response.format == "error"
+    assert "Authorization denied" in response.content
+
+
+def test_door_unlock_executes_when_global_and_turn_permissions_allow_it():
+    executed = []
+
+    async def executor(msg):
+        executed.append(msg)
+        return NLIP_Factory.create_json({"message": "Door unlocked"})
+
+    gateway = AuthorizationGateway(
+        AuthorizationPolicy(allowed_operations={"door.unlock"}),
+        executor,
+    )
+
+    response = asyncio.run(gateway.handle(make_request("door.unlock")))
+
+    assert len(executed) == 1
+    assert response.format == "structured"
+
+
 def test_request_without_turn_scope_is_rejected():
     executed = []
 
@@ -111,7 +148,7 @@ def test_unknown_operation_never_reaches_executor():
     )
 
     response = asyncio.run(
-        gateway.handle(make_request("unlock_door"))
+        gateway.handle(make_request("door.bypass"))
     )
 
     assert len(executed) == 0

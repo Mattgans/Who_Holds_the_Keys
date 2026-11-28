@@ -4,6 +4,7 @@ import asyncio
 import logging
 import math
 import os
+from urllib.parse import urlsplit
 
 from nlip_sdk.nlip import NLIP_Factory, NLIP_Message
 from nlip_server.server import NLIP_Session, SafeApplication, setup_server
@@ -14,13 +15,24 @@ from authorization.permissions import (
     MATTER_OPERATIONS,
 )
 from authorization.policy_engine import AuthorizationPolicy
+from matter.camera_live import camera_feed_is_active
 from matter.controller import MatterController
 
 DEVICE_NODE_IDS = {
     "light": 1,
     "plug": 2,
     "thermostat": 3,
+    "door_lock": 4,
+    "speaker": 5,
+    "camera": 6,
+    "window_contact_sensor": 7,
 }
+DEVICE_ENDPOINTS = {
+    device: (node_id, 1)
+    for device, node_id in DEVICE_NODE_IDS.items()
+}
+DEVICE_ENDPOINTS["speaker_chime"] = (DEVICE_NODE_IDS["speaker"], 2)
+DEFAULT_CAMERA_LIVE_URL = "http://127.0.0.1:8501/?device=Camera"
 logger = logging.getLogger(__name__)
 
 
@@ -47,6 +59,19 @@ def _configured_policy() -> AuthorizationPolicy:
             f"{sorted(unsupported)}"
         )
     return AuthorizationPolicy(allowed_operations=allowed)
+
+
+def _camera_live_url() -> str:
+    url = os.getenv("MATTER_CAMERA_LIVE_URL", DEFAULT_CAMERA_LIVE_URL).strip()
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ValueError("MATTER_CAMERA_LIVE_URL must be an HTTP(S) URL")
+    return url
 
 
 class MatterSession(NLIP_Session):
@@ -78,8 +103,11 @@ class MatterApplication(SafeApplication):
     async def startup(self):
         if self.controllers is None:
             self.controllers = {
-                device: MatterController(node_id=node_id, endpoint_id=1)
-                for device, node_id in DEVICE_NODE_IDS.items()
+                device: MatterController(
+                    node_id=node_id,
+                    endpoint_id=endpoint_id,
+                )
+                for device, (node_id, endpoint_id) in DEVICE_ENDPOINTS.items()
             }
         if not self.authorization_enabled:
             logger.warning(
@@ -210,10 +238,100 @@ class MatterApplication(SafeApplication):
             await asyncio.to_thread(controller.set_thermostat_mode, mode)
             state = await asyncio.to_thread(controller.get_thermostat_state)
             message = "Thermostat mode state retrieved after the change."
+        elif operation == "door.read":
+            self._validate_parameters(parameters, set())
+            state = await asyncio.to_thread(controller.get_door_lock_state)
+            message = "Door lock state retrieved."
+        elif operation in {"door.lock", "door.unlock"}:
+            self._validate_parameters(parameters, set())
+            method = (
+                controller.lock_door
+                if operation == "door.lock"
+                else controller.unlock_door
+            )
+            await asyncio.to_thread(method)
+            state = await asyncio.to_thread(controller.get_door_lock_state)
+            message = "Door lock state retrieved after the change."
+        elif operation == "speaker.read":
+            self._validate_parameters(parameters, set())
+            state = await self._speaker_state(controller)
+            message = "Speaker state retrieved."
+        elif operation in {"speaker.on", "speaker.off"}:
+            self._validate_parameters(parameters, set())
+            method = (
+                controller.turn_on
+                if operation == "speaker.on"
+                else controller.turn_off
+            )
+            await asyncio.to_thread(method)
+            state = await self._speaker_state(controller)
+            message = "Speaker state retrieved after the change."
+        elif operation == "speaker.set_volume":
+            values = self._validate_parameters(parameters, {"level"})
+            level = self._integer_parameter(values, "level")
+            await asyncio.to_thread(controller.set_speaker_volume, level)
+            state = await self._speaker_state(controller)
+            message = "Speaker volume state retrieved after the change."
+        elif operation == "speaker.play_chime":
+            self._validate_parameters(parameters, set())
+            chime = self.controllers.get("speaker_chime")
+            if chime is None:
+                raise RuntimeError("Matter speaker chime endpoint is unavailable")
+            await asyncio.to_thread(chime.play_test_chime)
+            state = {
+                "node_id": int(chime.node_id),
+                "endpoint_id": int(chime.endpoint_id),
+                "accepted": True,
+            }
+            message = "Speaker chime command accepted."
+        elif operation == "camera.read":
+            self._validate_parameters(parameters, set())
+            state = {
+                "node_id": int(controller.node_id),
+                "endpoint_id": int(controller.endpoint_id),
+                "on": camera_feed_is_active(),
+            }
+            message = "Camera live-feed status retrieved."
+        elif operation == "camera.live_feed":
+            self._validate_parameters(parameters, set())
+            state = {
+                "node_id": int(controller.node_id),
+                "endpoint_id": int(controller.endpoint_id),
+                "on": camera_feed_is_active(),
+                "url": _camera_live_url(),
+            }
+            message = "Camera dashboard link retrieved."
+        elif operation == "window.read":
+            self._validate_parameters(parameters, set())
+            is_closed = await asyncio.to_thread(
+                controller.get_window_contact_closed
+            )
+            state = {
+                "node_id": int(controller.node_id),
+                "endpoint_id": int(controller.endpoint_id),
+                "closed": is_closed,
+            }
+            message = f"Window is {'closed' if is_closed else 'open'}."
         else:
             raise ValueError("Unsupported Matter operation")
 
         return NLIP_Factory.create_json({"message": message, **state})
+
+    @staticmethod
+    async def _speaker_state(controller: MatterController) -> dict:
+        is_on = await asyncio.to_thread(controller.get_state)
+        volume = await asyncio.to_thread(controller.get_speaker_volume)
+        minimum, maximum = await asyncio.to_thread(
+            controller.get_speaker_volume_limits
+        )
+        return {
+            "node_id": int(controller.node_id),
+            "endpoint_id": int(controller.endpoint_id),
+            "on": is_on,
+            "volume": volume,
+            "volume_min": minimum,
+            "volume_max": maximum,
+        }
 
     @staticmethod
     def _validate_parameters(

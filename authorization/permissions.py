@@ -18,6 +18,17 @@ MATTER_OPERATION_DEVICE = {
     "thermostat.set_heating": "thermostat",
     "thermostat.set_cooling": "thermostat",
     "thermostat.set_mode": "thermostat",
+    "door.read": "door_lock",
+    "door.lock": "door_lock",
+    "door.unlock": "door_lock",
+    "speaker.read": "speaker",
+    "speaker.on": "speaker",
+    "speaker.off": "speaker",
+    "speaker.set_volume": "speaker",
+    "speaker.play_chime": "speaker",
+    "camera.read": "camera",
+    "camera.live_feed": "camera",
+    "window.read": "window_contact_sensor",
 }
 
 MATTER_OPERATIONS = frozenset(MATTER_OPERATION_DEVICE)

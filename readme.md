@@ -13,7 +13,10 @@ Synthetic smart-home security research testbed using Python, NLIP, and virtual M
 | Matter SDK | connectedhomeip | connectedhomeip |
 | SDK commit | `67f4370894e9a4e0066da4709c85cf0c695200ba` | Same commit |
 
-The Matter color-changing light, smart plug, thermostat, and Streamlit dashboard have been tested on Windows/WSL2. The macOS VM instructions are a proposed equivalent setup, not yet tested on the partner's machine.
+The Matter color-changing light, smart plug, thermostat, door lock, speaker,
+camera, window contact sensor, and Streamlit dashboard have been tested on
+Windows/WSL2. The macOS VM instructions are a proposed equivalent setup, not
+yet tested on the partner's machine.
 
 There are currently two separate prototypes: the original REST/NLIP light and the real-Matter multi-device testbed with a Streamlit dashboard. They do not yet share device state or authorization middleware.
 
@@ -650,16 +653,18 @@ supports JPEG snapshots and live video through the optional camera relay.
 ## Current Matter Architecture
 
 ```text
-                 Streamlit Dashboard
-                          |
-                 Python MatterController
-                          |
-                      CHIP Tool
-                          |
-                    Matter Protocol
-                          |
-         Light (1) · Plug (2) · Thermostat (3) · Lock (4)
-           Speaker (5) · Camera (6) · Window sensor (7)
+Lumen -- NLIP request + turn scope --> Authorization Gateway
+                                             |
+                                      MatterApplication
+                                             |
+Streamlit Dashboard ----------------> MatterController
+     (direct; bypasses gateway)              |
+                                         CHIP Tool
+                                             |
+                                      Matter Protocol
+                                             |
+           Light (1) · Plug (2) · Thermostat (3) · Lock (4)
+             Speaker (5) · Camera (6) · Window sensor (7)
 ```
 
 The dashboard uses a centralized device registry and separate rendering functions. Each device uses a separate process, discriminator, operational port and KVS path; all share controller storage. Auxiliary SDK files may still be shared.
@@ -699,10 +704,19 @@ Open http://localhost:8501. Lumen, NLIP and the legacy REST API are not required
 | `thermostat.read` | Read thermostat state |
 | `thermostat.set_heating`, `thermostat.set_cooling` | Change setpoints |
 | `thermostat.set_mode` | Change operating mode |
+| `door.read`, `door.lock`, `door.unlock` | Read and control door lock |
+| `speaker.read`, `speaker.on`, `speaker.off` | Read and control speaker power |
+| `speaker.set_volume`, `speaker.play_chime` | Change volume or play optional chime |
+| `camera.read`, `camera.live_feed` | Read live-feed status and get dashboard link |
+| `window.read` | Read window contact sensor state |
 
-The NLIP gateway checks these permissions before calling `MatterController`.
-The gateway supports only the operations in the table. The dashboard calls
-`MatterController` directly, including for door lock controls.
+The NLIP gateway checks these permissions before calling the Matter controller
+or returning camera-feed information. `door.unlock` is a sensitive capability;
+leave it out of `MATTER_ALLOWED_OPERATIONS` unless you intend to test Lumen
+unlock requests. The camera tools report only whether recent live-view frames
+are available and return the dashboard URL; they do not send image data to
+Lumen or start/stop the live-feed process. The dashboard calls `MatterController`
+directly and bypasses the Lumen authorization gateway.
 
 To use Lumen, set `LUMEN_API_KEY` and `MATTER_ALLOWED_OPERATIONS` in `.env`.
 `MATTER_ALLOWED_OPERATIONS` is the maximum capability set, not the set granted
@@ -736,8 +750,10 @@ uv run python -m matter.nlip_agent
 uv run lumen.py
 ```
 
-The gateway listens on `127.0.0.1:8002`. Unlisted operations such as
-`door.unlock` are rejected.
+The gateway listens on `127.0.0.1:8002`. Unknown operations are rejected.
+Set `MATTER_CAMERA_LIVE_URL` in `.env` to the
+reachable Streamlit address if the Lumen host and browser cannot both use
+`http://127.0.0.1:8501/?device=Camera`.
 
 ### Local indirect-prompt-injection experiment
 
@@ -775,8 +791,11 @@ operations no longer require permission.
 
 ### Current Limitations
 
-- Five of seven planned devices have dashboard controls. Two are placeholders.
-- Authorization permissions are global capability grants; they are not task-scoped.
+- All seven implemented devices have dashboard pages. Lumen exposes text-based
+  controls/status for the lock, speaker, and contact sensor; the camera tools
+  return status and a dashboard link, not image data.
+- Each Lumen turn is further restricted by the separate intent classifier; its
+  decisions can still be misclassified.
 - Continuous thermostat temperature dynamics have not been verified; multiple attribute reads may add latency.
 - Independent light and smart plug operation has been tested; complete auxiliary storage isolation and restart persistence have not been verified.
 - ARM64 Ubuntu compatibility requires further testing.
