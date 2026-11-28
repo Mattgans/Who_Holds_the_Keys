@@ -148,7 +148,29 @@ http://localhost:8501
 ssh -N -L 8501:127.0.0.1:8501 USER@VM_IP
 ```
 
-## 8. Separate legacy REST/NLIP prototype (optional; not required for Matter)
+## 8. Lumen Matter smart-home agent
+
+Set `LUMEN_API_KEY` in `.env`. Start with read-only Matter access and add
+control permissions only as needed:
+
+```dotenv
+MATTER_ALLOWED_OPERATIONS=get_light
+```
+
+In separate terminals, from the repository directory:
+
+```bash
+uv run python -m matter.nlip_agent
+```
+
+```bash
+uv run lumen.py
+```
+
+The gateway listens on `127.0.0.1:8002`. Unlisted operations such as
+`door.unlock` are rejected.
+
+## 9. Separate legacy REST/NLIP prototype (optional; not required for Matter)
 
 ### Install Ollama and model (first time only)
 

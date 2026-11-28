@@ -94,7 +94,7 @@ chmod 600 .env
 git check-ignore .env
 ```
 
-Set `LUMEN_API_KEY` in `.env` using your own authorized API key. Never commit the file or share keys. Test the separate Lumen GLM 5.3 script with `uv run lumen.py`. The existing NLIP agent uses Ollama, not necessarily Lumen.
+Set `LUMEN_API_KEY` in `.env` using your own authorized API key. Never commit the file or share keys. `lumen.py` routes its Matter tool calls through the NLIP authorization gateway; the legacy `agent.py` still uses Ollama.
 
 ## 4. Matter SDK installation (both platforms)
 
@@ -506,16 +506,36 @@ uv run python -c "from matter.controller import MatterController; MatterControll
 
 The tested dashboard supports room temperature readback, Fahrenheit/Celsius display, separate heating and cooling targets, Off/Heat/Cool/Auto modes, dynamically constrained inputs, manual refresh, raw attributes, and an `st.html()` visualization. The displayed mode is not proof that HVAC equipment is actively running. Continuous ambient temperature dynamics have not been verified.
 
-### Proposed authorization permissions
+### Authorization permissions
 
 | Permission | Operation |
 |---|---|
-| `thermostat.read` | Retrieve thermostat state |
-| `thermostat.set_heating` | Change heating target |
-| `thermostat.set_cooling` | Change cooling target |
+| `get_light`, `light_on`, `light_off` | Read/control color-changing light |
+| `light.set_color`, `light.set_brightness` | Change light color/brightness |
+| `plug.read`, `plug.on`, `plug.off` | Read/control smart plug |
+| `thermostat.read` | Read thermostat state |
+| `thermostat.set_heating`, `thermostat.set_cooling` | Change setpoints |
 | `thermostat.set_mode` | Change operating mode |
 
-These permissions are proposed, not enforced by the current dashboard. Controller input validation is not authorization.
+The NLIP gateway checks these permissions before calling `MatterController`.
+Door lock, speaker, camera, and contact sensor operations are not currently
+supported. The dashboard does not use this authorization boundary.
+
+To use Lumen, set `LUMEN_API_KEY` and `MATTER_ALLOWED_OPERATIONS` in `.env`.
+Start with read-only access (`MATTER_ALLOWED_OPERATIONS=get_light`); add only
+the control permissions you intend to grant. From the repository directory,
+run these in separate terminals:
+
+```bash
+uv run python -m matter.nlip_agent
+```
+
+```bash
+uv run lumen.py
+```
+
+The gateway listens on `127.0.0.1:8002`. Unlisted operations such as
+`door.unlock` are rejected.
 
 ## 6. Python controller and Streamlit dashboard
 

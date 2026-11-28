@@ -5,9 +5,13 @@ The gateway is the security boundary between the AI assistant
 and the tool executor.
 """
 
+import logging
+
 from nlip_sdk.nlip import NLIP_Message
 
 from authorization.policy_engine import AuthorizationPolicy
+
+logger = logging.getLogger(__name__)
 
 
 def error_message(description: str) -> NLIP_Message:
@@ -37,8 +41,15 @@ class AuthorizationGateway:
 
         if (
             not isinstance(request, dict)
-            or set(request) != {"operation"}
+            or set(request) not in (
+                {"operation"},
+                {"operation", "parameters"},
+            )
             or not isinstance(request["operation"], str)
+            or (
+                "parameters" in request
+                and not isinstance(request["parameters"], dict)
+            )
         ):
             return error_message("Invalid operation request.")
 
@@ -57,6 +68,10 @@ class AuthorizationGateway:
         try:
             result = await self.executor(msg)
         except Exception:
+            logger.exception(
+                "Authorized operation %s failed during tool execution",
+                operation,
+            )
             return error_message("Tool execution failed.")
 
         if not isinstance(result, NLIP_Message):

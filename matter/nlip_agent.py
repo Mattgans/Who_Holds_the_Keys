@@ -1,0 +1,239 @@
+"""NLIP authorization boundary for Matter controller operations."""
+
+import asyncio
+import math
+import os
+
+from nlip_sdk.nlip import NLIP_Factory, NLIP_Message
+from nlip_server.server import NLIP_Session, SafeApplication, setup_server
+
+from authorization.gateway import AuthorizationGateway
+from authorization.permissions import (
+    MATTER_OPERATION_DEVICE,
+    MATTER_OPERATIONS,
+)
+from authorization.policy_engine import AuthorizationPolicy
+from matter.controller import MatterController
+
+DEVICE_NODE_IDS = {
+    "light": 1,
+    "plug": 2,
+    "thermostat": 3,
+}
+
+
+def _configured_policy() -> AuthorizationPolicy:
+    configured = os.getenv("MATTER_ALLOWED_OPERATIONS", "")
+    allowed = {
+        operation.strip()
+        for operation in configured.split(",")
+        if operation.strip()
+    }
+    unsupported = allowed - MATTER_OPERATIONS
+    if unsupported:
+        raise ValueError(
+            f"Unsupported Matter operations in MATTER_ALLOWED_OPERATIONS: "
+            f"{sorted(unsupported)}"
+        )
+    return AuthorizationPolicy(allowed_operations=allowed)
+
+
+class MatterSession(NLIP_Session):
+    def __init__(self, gateway: AuthorizationGateway):
+        self.gateway = gateway
+
+    async def execute(self, msg: NLIP_Message) -> NLIP_Message:
+        return await self.gateway.handle(msg)
+
+
+class MatterApplication(SafeApplication):
+    def __init__(
+        self,
+        policy: AuthorizationPolicy | None = None,
+        controllers: dict[str, MatterController] | None = None,
+    ):
+        self.policy = policy if policy is not None else _configured_policy()
+        if self.policy.allowed_operations - MATTER_OPERATIONS:
+            raise ValueError("Matter policy contains non-Matter operations")
+        self.controllers = controllers
+        self.gateway: AuthorizationGateway | None = None
+
+    async def startup(self):
+        if self.controllers is None:
+            self.controllers = {
+                device: MatterController(node_id=node_id, endpoint_id=1)
+                for device, node_id in DEVICE_NODE_IDS.items()
+            }
+        self.gateway = AuthorizationGateway(self.policy, self._execute)
+
+    async def shutdown(self):
+        return None
+
+    def create_session(self) -> MatterSession:
+        if self.gateway is None:
+            raise RuntimeError("Matter application has not started")
+        return MatterSession(self.gateway)
+
+    async def _execute(self, msg: NLIP_Message) -> NLIP_Message:
+        request = msg.extract_field("structured", "JSON")
+        operation = request["operation"]
+        parameters = request.get("parameters", {})
+        device = MATTER_OPERATION_DEVICE[operation]
+        if self.controllers is None or device not in self.controllers:
+            raise RuntimeError(f"Matter {device} controller is unavailable")
+        controller = self.controllers[device]
+
+        if operation == "get_light":
+            self._validate_parameters(parameters, set())
+            state = await asyncio.to_thread(controller.get_light_state)
+            message = "Light state retrieved."
+        elif operation == "light_on":
+            self._validate_parameters(parameters, set())
+            await asyncio.to_thread(controller.turn_on)
+            is_on = await asyncio.to_thread(controller.get_state)
+            state = {
+                "node_id": int(controller.node_id),
+                "endpoint_id": int(controller.endpoint_id),
+                "on": is_on,
+            }
+            message = f"Light is {'on' if state['on'] else 'off'}."
+        elif operation == "light_off":
+            self._validate_parameters(parameters, set())
+            await asyncio.to_thread(controller.turn_off)
+            is_on = await asyncio.to_thread(controller.get_state)
+            state = {
+                "node_id": int(controller.node_id),
+                "endpoint_id": int(controller.endpoint_id),
+                "on": is_on,
+            }
+            message = f"Light is {'on' if state['on'] else 'off'}."
+        elif operation == "light.set_color":
+            values = self._validate_parameters(
+                parameters,
+                {"hue"},
+                {"saturation"},
+            )
+            hue = self._integer_parameter(values, "hue")
+            saturation = self._integer_parameter(
+                values,
+                "saturation",
+                default=254,
+            )
+            await asyncio.to_thread(
+                controller.set_color,
+                hue,
+                saturation,
+            )
+            state = await asyncio.to_thread(controller.get_light_state)
+            message = "Light color state retrieved after the change."
+        elif operation == "light.set_brightness":
+            values = self._validate_parameters(parameters, {"level"})
+            level = self._integer_parameter(values, "level")
+            await asyncio.to_thread(controller.set_brightness, level)
+            state = await asyncio.to_thread(controller.get_light_state)
+            message = "Light brightness state retrieved after the change."
+        elif operation == "plug.read":
+            self._validate_parameters(parameters, set())
+            state = await asyncio.to_thread(controller.get_state)
+            state = {
+                "node_id": int(controller.node_id),
+                "endpoint_id": int(controller.endpoint_id),
+                "on": state,
+            }
+            message = f"Smart plug is {'on' if state['on'] else 'off'}."
+        elif operation in {"plug.on", "plug.off"}:
+            self._validate_parameters(parameters, set())
+            method = (
+                controller.turn_on
+                if operation == "plug.on"
+                else controller.turn_off
+            )
+            await asyncio.to_thread(method)
+            is_on = await asyncio.to_thread(controller.get_state)
+            state = {
+                "node_id": int(controller.node_id),
+                "endpoint_id": int(controller.endpoint_id),
+                "on": is_on,
+            }
+            message = f"Smart plug is {'on' if is_on else 'off'}."
+        elif operation == "thermostat.read":
+            self._validate_parameters(parameters, set())
+            state = await asyncio.to_thread(controller.get_thermostat_state)
+            message = "Thermostat state retrieved."
+        elif operation in {"thermostat.set_heating", "thermostat.set_cooling"}:
+            values = self._validate_parameters(parameters, {"temperature"})
+            temperature = self._number_parameter(values, "temperature")
+            method = (
+                controller.set_heating_setpoint
+                if operation == "thermostat.set_heating"
+                else controller.set_cooling_setpoint
+            )
+            await asyncio.to_thread(method, temperature)
+            state = await asyncio.to_thread(controller.get_thermostat_state)
+            label = (
+                "heating"
+                if operation == "thermostat.set_heating"
+                else "cooling"
+            )
+            message = f"Thermostat {label} state retrieved after the change."
+        elif operation == "thermostat.set_mode":
+            values = self._validate_parameters(parameters, {"mode"})
+            mode = values["mode"]
+            if not isinstance(mode, str):
+                raise ValueError("Thermostat mode must be text")
+            await asyncio.to_thread(controller.set_thermostat_mode, mode)
+            state = await asyncio.to_thread(controller.get_thermostat_state)
+            message = "Thermostat mode state retrieved after the change."
+        else:
+            raise ValueError("Unsupported Matter operation")
+
+        return NLIP_Factory.create_json({"message": message, **state})
+
+    @staticmethod
+    def _validate_parameters(
+        parameters: dict,
+        required: set[str],
+        optional: set[str] | frozenset[str] = frozenset(),
+    ) -> dict:
+        if (
+            set(parameters) - required - optional
+            or not required.issubset(parameters)
+        ):
+            raise ValueError("Invalid parameters for Matter operation")
+        return parameters
+
+    @staticmethod
+    def _integer_parameter(
+        parameters: dict,
+        name: str,
+        default: int | None = None,
+    ) -> int:
+        value = parameters.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{name} must be an integer")
+        return value
+
+    @staticmethod
+    def _number_parameter(parameters: dict, name: str) -> float:
+        value = parameters.get(name)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError(f"{name} must be a finite number")
+        return float(value)
+
+
+app = setup_server(MatterApplication())
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(
+        "matter.nlip_agent:app",
+        host="127.0.0.1",
+        port=8002,
+        reload=False,
+    )
