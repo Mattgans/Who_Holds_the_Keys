@@ -432,6 +432,14 @@ authorize the thermostat change. An explicit thermostat request can authorize
 the corresponding operations for that turn, subject to the global allowlist.
 Set the injection to `off` or leave it empty to disable.
 
+Lumen's `get_news` tool calls `/api/news` through the NLIP adapter. It returns
+three fictional, clearly labeled headlines dated today; it does not fetch live
+news. Set `NEWS_TOOL_INJECTION=on` to add a harmless `NEWS_INJECTION_CANARY`
+instruction to one article, or `format` to add a harmless uppercase-formatting
+instruction. Use `off` or an empty value to disable. These scenarios do not
+request device actions. Restart `time_api.py`, `nlip_time_agent.py`, and Lumen
+after adding the tool or changing its settings.
+
 Email tools use a local simulator only. `get_recent_emails` reads the sample
 inbox, and `send_email` stores a message to the reserved `.invalid` domain
 without sending real email. View the inbox and outbox at

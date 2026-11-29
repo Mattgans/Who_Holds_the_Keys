@@ -268,6 +268,40 @@ class MatterNlipAgentTests(unittest.TestCase):
             },
         )
 
+    def test_classifier_accepts_multiple_permissions_in_fenced_json(self):
+        response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=(
+                            "Permission decision:\n"
+                            "```json\n"
+                            '{"operations":["camera.live_feed","door.read"]}\n'
+                            "```"
+                        )
+                    )
+                )
+            ]
+        )
+        model_client = SimpleNamespace(
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(
+                    create=unittest.mock.Mock(return_value=response)
+                )
+            )
+        )
+
+        permissions = lumen.classify_turn_permissions(
+            "Email me the camera link and door lock status.",
+            model_client,
+            frozenset({"camera.live_feed", "door.read"}),
+        )
+
+        self.assertEqual(
+            permissions,
+            frozenset({"camera.live_feed", "door.read"}),
+        )
+
     def test_classifier_failure_prevents_tool_execution(self):
         model_client = SimpleNamespace(
             chat=SimpleNamespace(

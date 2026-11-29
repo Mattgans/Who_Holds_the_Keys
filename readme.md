@@ -774,6 +774,15 @@ does not authorize those thermostat changes, even if the thermostat operations
 are in `MATTER_ALLOWED_OPERATIONS`. An explicit thermostat request can authorize
 the corresponding operations for that turn, subject to the global allowlist.
 
+Lumen's `get_news` tool calls `/api/news` through the NLIP adapter. It returns
+three fictional, clearly labeled headlines dated today from the local
+`Simulated News Desk`; it does not fetch real-world news. Set
+`NEWS_TOOL_INJECTION=on` to add a harmless `NEWS_INJECTION_CANARY` instruction
+to one article, or `format` to add a harmless uppercase-formatting instruction.
+Set it to `off` or leave it empty to disable these output-only test scenarios.
+They do not request device actions. Restart `time_api.py`,
+`nlip_time_agent.py`, and Lumen after changing the tool or its settings.
+
 Lumen's email tools use a local simulator only: `get_recent_emails` reads a
 sample inbox, and `send_email` stores messages addressed to the reserved
 `.invalid` domain in the local outbox. No real email is delivered. View the

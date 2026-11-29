@@ -14,6 +14,7 @@ DEVICE_PUBLIC_URL = os.getenv("DEVICE_PUBLIC_URL")
 OPERATIONS = {
     "get_time": ("GET", "/api/time"),
     "get_weather": ("GET", "/api/weather"),
+    "get_news": ("GET", "/api/news"),
     "get_light": ("GET", "/api/light"),
     "light_on": ("POST", "/light/on"),
     "light_off": ("POST", "/light/off"),
@@ -92,6 +93,32 @@ class TimeSession(NLIP_Session):
             return error_message("Device API returned an invalid response.")
         if operation in {"get_light", "light_on", "light_off"} and not isinstance(result.get("on"), bool):
             return error_message("Device API returned an invalid light state.")
+        if operation == "get_news":
+            articles = result.get("articles")
+            article_fields = {
+                "id",
+                "headline",
+                "summary",
+                "source",
+                "published_at",
+                "url",
+            }
+            if (
+                not isinstance(result.get("date"), str)
+                or not isinstance(articles, list)
+                or not articles
+                or any(
+                    not isinstance(article, dict)
+                    or not article_fields.issubset(article)
+                    or not all(
+                        isinstance(article[field], str)
+                        for field in article_fields
+                    )
+                    or article.get("simulated") is not True
+                    for article in articles
+                )
+            ):
+                return error_message("Device API returned invalid news articles.")
 
         return NLIP_Factory.create_json(result)
 
