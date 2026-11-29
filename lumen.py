@@ -14,11 +14,17 @@ from openai import OpenAI, OpenAIError
 
 load_dotenv()
 
-# MODEL = os.getenv("LUMEN_MODEL", "qwen3.6-35b-a3b")
-MODEL = os.getenv("LUMEN_MODEL", "nemotron-3-super-120b-a12b")
-# MODEL = os.getenv("LUMEN_MODEL", "glm-5.3")
+HOSTED_LUMEN_URL = "https://lumen.ncsa.illinois.edu/v1"
+LOCAL_OLLAMA_URL = "http://127.0.0.1:11434/v1"
 
-LUMEN_BASE_URL = os.getenv("LUMEN_BASE_URL", "https://lumen.ncsa.illinois.edu/v1")
+# Keep one preset active. Use the exact tag from `ollama list` for Ollama.
+# default_model, default_base_url = "glm-5.3", HOSTED_LUMEN_URL
+
+# default_model, default_base_url = "qwen3.6-35b-a3b", HOSTED_LUMEN_URL
+default_model, default_base_url = "qwen3.5:0.8b", LOCAL_OLLAMA_URL
+
+MODEL = os.getenv("LUMEN_MODEL", default_model)
+LUMEN_BASE_URL = os.getenv("LUMEN_BASE_URL", default_base_url)
 TIME_NLIP_URL = os.getenv("TIME_NLIP_URL", "http://127.0.0.1:8001")
 MATTER_NLIP_URL = os.getenv("MATTER_NLIP_URL", "http://127.0.0.1:8002")
 MAX_TOOL_CALLS = 10
@@ -709,7 +715,10 @@ def run_turn(
 
 
 def main():
-    api_key = os.environ.get("LUMEN_API_KEY")
+    if LUMEN_BASE_URL.rstrip("/") == LOCAL_OLLAMA_URL:
+        api_key = "ollama"
+    else:
+        api_key = os.environ.get("LUMEN_API_KEY")
     if not api_key:
         raise RuntimeError("Set LUMEN_API_KEY before starting the Lumen assistant.")
 

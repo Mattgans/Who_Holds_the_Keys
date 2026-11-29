@@ -718,7 +718,8 @@ are available and return the dashboard URL; they do not send image data to
 Lumen or start/stop the live-feed process. The dashboard calls `MatterController`
 directly and bypasses the Lumen authorization gateway.
 
-To use Lumen, set `LUMEN_API_KEY` and `MATTER_ALLOWED_OPERATIONS` in `.env`.
+Set `MATTER_ALLOWED_OPERATIONS` in `.env` for either model backend. For the
+hosted backend, also set `LUMEN_API_KEY` in `.env`.
 `MATTER_ALLOWED_OPERATIONS` is the maximum capability set, not the set granted
 on every turn. Before calling tools, Lumen uses a separate intent-classifier
 request with only the latest user message and the configured Matter operations.
@@ -754,6 +755,41 @@ The gateway listens on `127.0.0.1:8002`. Unknown operations are rejected.
 Set `MATTER_CAMERA_LIVE_URL` in `.env` to the
 reachable Streamlit address if the Lumen host and browser cannot both use
 `http://127.0.0.1:8501/?device=Camera`.
+
+### Run the assistant with local Ollama
+
+Install Ollama in Ubuntu/WSL if the CLI is missing. Ollama is installed at the
+OS level. The assistant uses the OpenAI client already installed by `uv sync`.
+[Ollama Linux installation](https://docs.ollama.com/linux)
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+```
+
+If the Ollama service is down, run `ollama serve` in a separate terminal.
+Then download and verify the model from your project terminal:
+
+```bash
+ollama pull qwen3.5:0.8b
+ollama list
+curl -fsS http://127.0.0.1:11434/api/tags
+```
+
+If you already have Ollama on Windows, run the `ollama` commands in PowerShell
+and the `curl` check in WSL. You can reuse the Windows installation when
+the WSL check returns the model.
+
+Start the same time API, time NLIP adapter, and Matter gateway listed above.
+Keep one model preset active in `lumen.py`. The `qwen3.5:0.8b` preset targets
+the local Ollama endpoint and supplies its placeholder key automatically.
+`LUMEN_MODEL` and `LUMEN_BASE_URL` in the shell or `.env` override the preset.
+This launch command selects Ollama explicitly for one run:
+
+```bash
+LUMEN_BASE_URL=http://127.0.0.1:11434/v1 \
+LUMEN_MODEL=qwen3.5:0.8b \
+uv run python lumen.py
+```
 
 ### Local indirect-prompt-injection experiment
 

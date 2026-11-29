@@ -363,7 +363,7 @@ ssh -N -L 8501:127.0.0.1:8501 USER@VM_IP
 
 ## 8. Lumen Matter smart-home agent
 
-Set `LUMEN_API_KEY` in `.env`. With authorization enabled (the default), start
+For hosted Lumen, set `LUMEN_API_KEY` in `.env`. With authorization enabled (the default), start
 with read-only Matter access and add control permissions only as needed:
 
 ```dotenv
@@ -416,6 +416,34 @@ uv run lumen.py
 ```
 
 The gateway listens on `127.0.0.1:8002`. Unknown operations are rejected.
+
+### Local Ollama model
+
+```bash
+# Ubuntu/WSL. Install only if the ollama command is missing.
+curl -fsSL https://ollama.com/install.sh | sh
+
+# Run in a separate terminal only if the Ollama service is down.
+ollama serve
+```
+
+```bash
+ollama pull qwen3.5:0.8b
+ollama list
+curl -fsS http://127.0.0.1:11434/api/tags
+```
+
+Keep the three service commands above running in separate terminals. Launch
+the assistant from the repo with the local model:
+
+```bash
+LUMEN_BASE_URL=http://127.0.0.1:11434/v1 \
+LUMEN_MODEL=qwen3.5:0.8b \
+uv run python lumen.py
+```
+
+For preset-based switching, leave one preset active in `lumen.py` and run
+`uv run python lumen.py`. Shell and `.env` values override the preset.
 
 ### Local injection test
 
