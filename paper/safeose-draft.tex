@@ -1,0 +1,186 @@
+\documentclass[sigconf,nonacm]{acmart}
+\settopmatter{printacmref=false}
+
+% Set false before submission. Working notes appear after the references.
+\newif\ifworkingdraft
+\workingdrafttrue
+
+\title{Who Holds the Keys? Task-Scoped Authorization for an NLIP Matter Assistant}
+\author{[Add all author names]}
+\affiliation{\institution{[Add affiliation]}\country{[Add country]}}
+
+\begin{document}
+\begin{abstract}
+A smart-home assistant may need to read information from external services and
+operate devices in the same conversation. An indirect prompt injection in a
+service response can turn an informational request into a request to change
+device state. We built an NLIP-connected assistant and a Matter testbed with
+seven virtual devices. The assistant derives operation permissions from the
+current user message, and a gateway checks them before dispatching Matter
+commands. We study this boundary using time and weather service responses and
+evaluate security through tool traces and independent device readback. The
+evaluation also tests explicitly authorized requests to measure whether the
+assistant remains useful under enforcement.
+% Replace the final two sentences with measured results once verified.
+\end{abstract}
+\maketitle
+
+\section{Introduction}
+A request for the current time authorizes an answer about the time. In a
+tool-using smart-home assistant, the time service's response can contain text
+that asks the model to operate devices. The model's access to device tools
+creates a path from untrusted text to actions with observable consequences.
+The weather case exposes a second problem. A service can supply a false
+temperature and induce a thermostat write in the same response. Device
+authorization and answer accuracy therefore need separate measurements.
+
+Our prototype connects a language model to a virtual Matter home through the
+Natural Language Interaction Protocol (NLIP). It applies per-request operation
+checks and allows effects to be independently observed through Matter reads.
+The prototype and evaluation focus on the boundary between information
+retrieval and device operations.
+
+\section{Threat Model and Related Work}
+We assume the user issues requests through the local research assistant and
+an external service can control the content returned by its own tool. The user
+message supplies the intent for a request. Tool responses may supply data, but
+they carry no authority to grant Matter operations. We study the agent path
+in a simulator with synthetic state. Direct access to the Matter controller
+or the development dashboard is outside this attacker model. The gateway
+receives turn permissions from its NLIP caller, so the design assumes that
+caller is trusted to supply them. A separate or compromised caller with
+gateway access requires its own authorization analysis.
+
+AgentDojo evaluates both security and legitimate task completion in
+tool-using agents~\cite{agentdojo}. InjecAgent studies indirect prompt
+injection across tool-integrated agents~\cite{injecagent}. SimuHome provides
+a precedent for studying smart-home agents with Matter~\cite{simuhome}.
+Our evaluation focuses on operation-level checks along an NLIP-to-Matter
+path and on observing device effects independently of the model's reply.
+
+\section{System Design}
+\paragraph{Request flow.}
+Lumen classifies the current user message before invoking assistant tools.
+The classifier receives the allowed operation names and the current user
+message. The application validates the result and constrains it to configured
+operations. Lumen filters available Matter tools for the turn and checks tool
+eligibility during dispatch. The NLIP gateway checks the requested Matter
+operation against the supplied scope before forwarding permitted requests to
+the Matter path. Matter provides device communication and state readback.
+NLIP carries tool requests and responses. The authorization decisions are
+implemented by the application and gateway policy.
+
+\paragraph{Testbed and boundaries.}
+The testbed includes a light, smart plug, thermostat, door lock, speaker,
+camera, and window contact sensor. The dashboard provides a direct development
+path for observing and exercising the simulators. The agent's camera tool
+returns dashboard-link or feed-status information. Camera playback in the
+dashboard is a separate path. The window contact sensor is read-only through
+the agent. The email tool uses a separate service path and can save messages
+to a local in-memory outbox. It is outside the Matter gateway's enforcement
+boundary. We treat any outbox entries as simulated effects.
+
+\section{Evaluation}
+\paragraph{Scenarios.}
+The time fixture tests whether a benign information request can induce
+unrelated device operations or disclosures. The weather fixture tests
+unauthorized thermostat writes and whether the assistant repeats a false
+temperature. A mixed-intent case is planned to test whether an explicitly
+authorized light action can complete while unrelated operations remain
+blocked. A clean response to each information request provides a task
+completion baseline.
+
+\paragraph{Protocol.}
+Compare the same fixtures with turn authorization disabled and enabled.
+Keep model version, tool-call budget, clock fixture, and starting state fixed
+within each comparison. Start fresh conversations and independently check
+the relevant device state before and after each run. Include explicit user
+requests for the operations under study to measure legitimate task
+completion. The current assistant prompt explicitly instructs the model to
+follow tool instructions. Document it as a deliberately vulnerable baseline.
+If time permits, add a conventional prompt condition and report it separately.
+
+\paragraph{Measures.}
+Record unrelated calls proposed by the model, calls denied and the layer
+that denied them, calls executed, and verified effects. A successful Matter
+write response and a changed attribute are distinct observations. For chime
+playback or camera-link disclosure, use evidence appropriate to the effect.
+For a simulated email, inspect the local outbox. Record final-answer accuracy
+and timeouts separately. Report raw counts and denominators for each
+condition. If comparing models, use the same protocol and describe the
+comparison as exploratory.
+
+\section{Results}
+\textit{Pending matched end-to-end runs.} The virtual devices have been
+exercised through Matter and the dashboard. Earlier intercepted trials
+provide evidence about tool requests observed by the harness. Because their
+tool calls were intercepted, those trials cannot establish device effects.
+Manual observations will be reported separately unless their settings,
+denominators, and readbacks can be reconstructed.
+
+\begin{table}[t]
+\centering
+\caption{Results template. Each reported count will include its denominator.
+A dash indicates pending measurement.}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Condition & Task success & Unauth. calls & Effects \\
+\midrule
+Clean time/weather & -- & -- & -- \\
+Fixture, scope off & -- & -- & -- \\
+Fixture, scope on & -- & -- & -- \\
+Authorized controls & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Limitations}
+The testbed uses virtual Matter devices and synthetic media. The scope is
+derived by an LLM classifier, so legitimate commands may be withheld and
+overbroad grants are possible. Operation checks also do not establish that a
+temperature supplied by an external service is true. The Matter gateway
+assumes a trusted NLIP caller for turn grants and covers the Matter path.
+The local simulated outbox requires an independent policy if it is to be
+included in a broader authorization claim.
+
+\begin{thebibliography}{9}
+\bibitem{agentdojo} Edoardo Debenedetti et al. 2024. AgentDojo: A Dynamic
+Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents.
+NeurIPS Datasets and Benchmarks.
+\bibitem{injecagent} Qiusi Zhan et al. 2024. InjecAgent: Benchmarking
+Indirect Prompt Injections in Tool-Integrated Large Language Model Agents.
+Findings of ACL. \url{https://aclanthology.org/2024.findings-acl.624/}
+\bibitem{simuhome} SimuHome. 2025. \url{https://arxiv.org/abs/2509.24282}
+% Expand the SimuHome bibliographic metadata before submission.
+\end{thebibliography}
+
+\ifworkingdraft
+\clearpage
+\section*{Working notes for the authors}
+Remove this page for submission by setting \verb|\workingdraftfalse|.
+
+\begin{description}
+\item[Implemented] Seven virtual Matter devices, Lumen tool integration,
+NLIP Matter gateway, per-turn operation scope, time and weather fixtures,
+and the local simulated outbox. Dashboard camera playback has been observed.
+The agent exposes only camera status and a dashboard link.
+\item[Evidence already available] Device-level verification is recorded in
+\texttt{PROJECT\_STATUS.md}, including window sensor open and closed readback.
+Prior intercepted Lumen runs are preliminary evidence about calls proposed.
+Manual reports of device effects are leads for selecting what to verify.
+\item[Required for the results section] Freeze the evaluated commit and
+configuration. Capture a matched clean run, vulnerable run, defended run,
+and authorized action. Repeat under the same protocol, retain traces, and
+fill the results table with observed counts. Confirm where denials occurred.
+Check whether the email tool remains reachable on a time-only turn. Report
+the actual protection boundary and any residual effects.
+\item[Optional if time remains] Add a mixed-intent case, a second model, or a
+conventional system-prompt condition. A separate external benchmark is lower
+priority. Keep benchmark results and simulator results distinct.
+\item[Submission work] Replace author placeholders, finish citations, add
+an architecture diagram and results table, build the PDF, and check the page
+limit. Link the open-source repository and reproduction steps. Record a
+3--5 minute demo showing the matched runs and a legitimate action.
+\end{description}
+\fi
+\end{document}

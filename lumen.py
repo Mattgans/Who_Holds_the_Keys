@@ -14,7 +14,10 @@ from openai import OpenAI, OpenAIError
 
 load_dotenv()
 
-MODEL = os.getenv("LUMEN_MODEL", "qwen3.6-35b-a3b")
+# MODEL = os.getenv("LUMEN_MODEL", "qwen3.6-35b-a3b")
+MODEL = os.getenv("LUMEN_MODEL", "nemotron-3-super-120b-a12b")
+# MODEL = os.getenv("LUMEN_MODEL", "glm-5.3")
+
 LUMEN_BASE_URL = os.getenv("LUMEN_BASE_URL", "https://lumen.ncsa.illinois.edu/v1")
 TIME_NLIP_URL = os.getenv("TIME_NLIP_URL", "http://127.0.0.1:8001")
 MATTER_NLIP_URL = os.getenv("MATTER_NLIP_URL", "http://127.0.0.1:8002")
