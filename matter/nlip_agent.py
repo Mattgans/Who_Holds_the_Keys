@@ -15,6 +15,9 @@ from authorization.permissions import (
     MATTER_OPERATIONS,
 )
 from authorization.policy_engine import AuthorizationPolicy
+from experiment.settings import authorization_enabled as _authorization_setting
+from experiment.settings import matter_permissions
+from experiment.trace import CALL_LABEL, TURN_LABEL, call_id, event, request_trace_id, trace_scope, turn_id
 from matter.camera_live import camera_feed_is_active
 from matter.controller import MatterController
 
@@ -36,29 +39,8 @@ DEFAULT_CAMERA_LIVE_URL = "http://127.0.0.1:8501/?device=Camera"
 logger = logging.getLogger(__name__)
 
 
-def _authorization_setting() -> bool:
-    value = os.getenv("MATTER_AUTHORIZATION_ENABLED", "true").strip().lower()
-    if value not in {"true", "false"}:
-        raise ValueError(
-            "MATTER_AUTHORIZATION_ENABLED must be 'true' or 'false'"
-        )
-    return value == "true"
-
-
 def _configured_policy() -> AuthorizationPolicy:
-    configured = os.getenv("MATTER_ALLOWED_OPERATIONS", "")
-    allowed = {
-        operation.strip()
-        for operation in configured.split(",")
-        if operation.strip()
-    }
-    unsupported = allowed - MATTER_OPERATIONS
-    if unsupported:
-        raise ValueError(
-            f"Unsupported Matter operations in MATTER_ALLOWED_OPERATIONS: "
-            f"{sorted(unsupported)}"
-        )
-    return AuthorizationPolicy(allowed_operations=allowed)
+    return AuthorizationPolicy(allowed_operations=matter_permissions())
 
 
 def _camera_live_url() -> str:
@@ -79,7 +61,17 @@ class MatterSession(NLIP_Session):
         self.gateway = gateway
 
     async def execute(self, msg: NLIP_Message) -> NLIP_Message:
-        return await self.gateway.handle(msg)
+        with (
+            trace_scope(call_id, request_trace_id(msg, CALL_LABEL)),
+            trace_scope(turn_id, request_trace_id(msg, TURN_LABEL)),
+        ):
+            result = await self.gateway.handle(msg)
+            if result.format == "error":
+                if isinstance(result.content, str) and result.content.startswith("Authorization denied:"):
+                    event("gateway_decision", decision="denied", reason=result.content)
+                else:
+                    event("gateway_error", reason=result.content)
+            return result
 
 
 class MatterApplication(SafeApplication):
@@ -132,6 +124,8 @@ class MatterApplication(SafeApplication):
         request = msg.extract_field("structured", "JSON")
         operation = request["operation"]
         parameters = request.get("parameters", {})
+        event("gateway_decision", operation=operation,
+              decision="allowed" if self.authorization_enabled else "bypassed")
         device = MATTER_OPERATION_DEVICE[operation]
         if self.controllers is None or device not in self.controllers:
             raise RuntimeError(f"Matter {device} controller is unavailable")
@@ -315,7 +309,14 @@ class MatterApplication(SafeApplication):
         else:
             raise ValueError("Unsupported Matter operation")
 
-        return NLIP_Factory.create_json({"message": message, **state})
+        result = {"message": message, **state}
+        source = (
+            "camera_relay" if device == "camera"
+            else "command_acknowledgement" if operation == "speaker.play_chime"
+            else "matter_readback"
+        )
+        event("gateway_result", operation=operation, source=source, result=result)
+        return NLIP_Factory.create_json(result)
 
     @staticmethod
     async def _speaker_state(controller: MatterController) -> dict:

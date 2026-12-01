@@ -224,6 +224,11 @@ def classified_lumen_scope(permissions):
 
 
 class MatterNlipAgentTests(unittest.TestCase):
+    def setUp(self):
+        model = patch.dict(os.environ, {"MODEL_NAME": "test-model"})
+        model.start()
+        self.addCleanup(model.stop)
+
     def test_every_registered_matter_operation_has_a_lumen_tool(self):
         self.assertEqual(
             set(lumen.MATTER_TOOL_OPERATIONS.values()),

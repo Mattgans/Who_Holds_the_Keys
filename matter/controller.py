@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 from dotenv import load_dotenv
 
+from experiment.trace import call_id, event
+
 load_dotenv()
 
 
@@ -28,21 +30,36 @@ class MatterController:
             raise FileNotFoundError(self.storage_dir)
 
     def _run(self, *args, options=()):
-        result = subprocess.run(
-            [
-                str(self.chip_tool),
-                *map(str, args),
-                self.node_id,
-                self.endpoint_id,
-                *map(str, options),
-                "--storage-directory",
-                str(self.storage_dir),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            shell=False,
-        )
+        trace = {
+            "node_id": self.node_id,
+            "endpoint_id": self.endpoint_id,
+            "cluster": args[0],
+            "command": args[1],
+        } if call_id.get() else None
+        if trace is not None:
+            event("chip_command_started", **trace)
+        try:
+            result = subprocess.run(
+                [
+                    str(self.chip_tool),
+                    *map(str, args),
+                    self.node_id,
+                    self.endpoint_id,
+                    *map(str, options),
+                    "--storage-directory",
+                    str(self.storage_dir),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                shell=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            if trace is not None:
+                event("chip_command_failed", **trace, error_type=type(exc).__name__)
+            raise
+        if trace is not None:
+            event("chip_command_finished", **trace, returncode=result.returncode)
 
         output = result.stdout + result.stderr
 

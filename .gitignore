@@ -2,3 +2,5 @@
 __pycache__/
 .venv/
 .uv-cache/
+/experiment.toml
+/runs/

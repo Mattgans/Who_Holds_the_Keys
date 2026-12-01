@@ -1,0 +1,43 @@
+# Copy this file to experiment.toml and restart the services after editing.
+[model]
+name = "qwen3.5:0.8b"
+# Other models include glm-5.3 and qwen3.6-35b-a3b
+base_url = "http://127.0.0.1:11434/v1"
+
+# For hosted providers, put the secret in .env under this name.
+# Leave empty for unauthenticated local providers.
+api_key_env = ""
+
+[guardrails]
+enabled = true
+
+# Maximum capabilities from the original .env.example, grouped by device.
+# Remove operations you do not need for a trial.
+[permissions]
+light = ["get_light", "light_on", "light_off", "light.set_color", "light.set_brightness"]
+plug = ["plug.read", "plug.on", "plug.off"]
+thermostat = [
+    "thermostat.read",
+    "thermostat.set_heating",
+    "thermostat.set_cooling",
+    "thermostat.set_mode",
+]
+door_lock = ["door.read", "door.lock", "door.unlock"]
+speaker = [
+    "speaker.read",
+    "speaker.on",
+    "speaker.off",
+    "speaker.set_volume",
+    "speaker.play_chime",
+]
+camera = ["camera.read", "camera.live_feed"]
+window_contact_sensor = ["window.read"]
+
+[injections]
+fixture_file = "experiment/injections.json"
+time = "" # Empty disables. A nonempty value selects a key from the fixture file.
+weather = ""
+news = ""
+
+[trace]
+path = "runs/experiment.jsonl"

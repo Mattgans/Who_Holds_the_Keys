@@ -20,7 +20,8 @@ yet tested on the partner's machine.
 
 There are currently two separate prototypes: the original REST/NLIP light and the real-Matter multi-device testbed with a Streamlit dashboard. They do not yet share device state or authorization middleware.
 
-For a command-only setup and restart guide, see [README_COMMANDS.md](README_COMMANDS.md).
+Use the [command guide](readme_commands_only.md) for the full build, startup,
+commissioning, and restart commands. Start only the devices your trial uses.
 
 ## 1. Windows setup (WSL2)
 
@@ -121,10 +122,9 @@ If already cloned, fetch the pinned commit if necessary and check it out rather 
 
 ### Windows / Intel Mac (x86_64 Ubuntu)
 
-```bash
-./scripts/build/build_examples.py --ninja-jobs 4 --target linux-x64-light-no-ble build
-./scripts/build/build_examples.py --ninja-jobs 4 --target linux-x64-chip-tool build
-```
+Use the [x86_64 build commands](readme_commands_only.md#x86_64-ubuntu-tested)
+for CHIP Tool, the lighting app, the All-Devices App, and the lock app. Build
+the camera targets separately if the trial uses the camera.
 
 ### Apple Silicon Mac (ARM64 Ubuntu)
 
@@ -144,19 +144,33 @@ If both corresponding targets are listed, try:
 
 ARM64 target support and native build dependencies must be confirmed on the VM; some targets require additional toolchains. If unavailable, consult the [Matter build guide](https://project-chip.github.io/connectedhomeip-doc/guides/BUILDING.html) and [lighting example](https://github.com/project-chip/connectedhomeip/tree/master/examples/lighting-app/linux). Do not copy x86 binaries into an ARM VM. Both device and controller must use the same revision.
 
-## 5. Matter testbed: color-changing light
+## 5. Matter testbed setup
 
-### Device Implementation Status
+### Device setup and commissioning
 
-| Device | Supported Operations | Status |
-|---|---|---|
-| Color-changing light | On/off, color, saturation, brightness | Complete |
-| Smart plug | On/off, state readback | Complete |
-| Thermostat | Temperature readback, heating and cooling setpoints, operating modes | Complete |
-| Door lock | Lock, unlock, state readback | Complete |
-| Speaker | On/off, volume level, state readback | Implemented |
-| Camera | Matter JPEG snapshots and live video | Implemented |
-| Window contact sensor | Read-only open/closed state | Implemented |
+| Device startup command | Node | Discriminator | Supported operations |
+|---|---:|---:|---|
+| [Color-changing light](readme_commands_only.md#terminal-1--color-changing-light) | 1 | 3840 | On/off, color, saturation, brightness |
+| [Smart plug](readme_commands_only.md#terminal-3--smart-plug) | 2 | 3841 | On/off, state readback |
+| [Thermostat](readme_commands_only.md#terminal-5--thermostat) | 3 | 3842 | Temperature readback, setpoints, operating modes |
+| [Door lock](readme_commands_only.md#terminal-7--door-lock) | 4 | 3843 | Lock, unlock, state readback |
+| [Speaker](readme_commands_only.md#terminal-8--speaker) | 5 | 3844 | On/off, volume, state readback, optional chime |
+| [Camera](readme_commands_only.md#terminal-9--camera-synthetic-media) | 6 | 3845 | Matter JPEG snapshots and live video |
+| [Window contact sensor](readme_commands_only.md#terminal-11--window-contact-sensor) | 7 | 3846 | Read-only open/closed state |
+
+Create the storage directories below, then start each simulator you need using
+its linked command. Define the [`matter()` helper](readme_commands_only.md#6-terminal-2--matter-controller)
+in the controller terminal. To commission a simulator with fresh storage, use
+its node ID and discriminator from the table.
+
+```bash
+matter pairing onnetwork-long NODE_ID 20202021 DISCRIMINATOR
+```
+
+The [commissioning command list](readme_commands_only.md#commission-first-launch-with-fresh-storage-only)
+has the exact command for every node. On restart, reuse the same controller
+storage and device KVS, then [verify connectivity](readme_commands_only.md#verify-connectivity-including-after-restarts)
+before considering re-pairing.
 
 
 The existing lighting executable already provides OnOff, LevelControl and ColorControl on endpoint 1; no additional lighting build is required.
@@ -267,8 +281,7 @@ This build has been tested on x86_64 Ubuntu under Windows
 WSL2. Apple Silicon users must verify the appropriate
 ARM64 build target before compiling.
 
-The All-Devices App can also be reused for other planned
-devices, including the thermostat, speaker, and contact sensor.
+The thermostat, speaker, and window contact sensor also use the All-Devices App.
 
 ### Matter Device Configuration
 
@@ -280,20 +293,13 @@ devices, including the thermostat, speaker, and contact sensor.
 | Discriminator | 3840 | 3841 | 3842 |
 | Storage directory | living-room-light | smart-plug | thermostat |
 
-Both devices use the same Matter controller credentials
-stored in `~/matter-storage/controller`.
-
-### Prepare Persistent Storage
-
-```bash
-mkdir -p ~/matter-storage/smart-plug
-chmod 700 ~/matter-storage/smart-plug
-```
+All commissioned devices share the Matter controller credentials stored in
+`~/matter-storage/controller`. Each simulator has its own KVS path.
 
 ### Start the Smart Plug
 
-Keep the color-changing light running. In a separate
-Ubuntu terminal:
+Start the smart plug in its own Ubuntu terminal. Keep the light running as
+well if you plan to verify independent operation.
 
 ```bash
 cd ~/projects/connectedhomeip
@@ -309,7 +315,7 @@ Keep this terminal running while using the smart plug.
 
 ### Commission the Smart Plug
 
-Using the previously defined `matter()` Bash function:
+Using the previously defined `matter()` Bash function (terminal 2):
 
 ```bash
 matter pairing onnetwork-long 2 20202021 3841
@@ -418,8 +424,6 @@ The thermostat reuses the All-Devices App built for the smart plug. No additiona
 ### Start the thermostat (terminal 5)
 
 ```bash
-mkdir -p ~/matter-storage/thermostat
-chmod 700 ~/matter-storage/thermostat
 cd ~/projects/connectedhomeip
 ./out/linux-x64-all-devices-clang/all-devices-app \
     --device thermostat:1 \
@@ -604,14 +608,8 @@ also be injected from the simulator's host terminal. See the
 
 ## 6. Python controller and Streamlit dashboard
 
-From the research repository:
-
-```bash
-cd ~/projects/Who_Hold_the_Keys
-uv sync
-```
-
-Ensure Streamlit is in the project dependencies. If it is missing, run `uv add streamlit` and commit the dependency files. Add these settings to `.env`, keeping existing settings intact:
+The shared `uv sync` step installs Streamlit. Add these settings to `.env`,
+keeping existing settings intact.
 
 ```dotenv
 CHIP_TOOL_PATH=~/projects/connectedhomeip/out/linux-x64-chip-tool/chip-tool
@@ -641,6 +639,7 @@ uv run python -c "from matter.controller import MatterController; c = MatterCont
 ### Run the dashboard (terminal 4)
 
 ```bash
+cd ~/projects/Who_Hold_the_Keys
 uv run python -m streamlit run dashboard/app.py --server.address 127.0.0.1
 ```
 
@@ -653,18 +652,15 @@ supports JPEG snapshots and live video through the optional camera relay.
 ## Current Matter Architecture
 
 ```text
-Lumen -- NLIP request + turn scope --> Authorization Gateway
-                                             |
-                                      MatterApplication
-                                             |
-Streamlit Dashboard ----------------> MatterController
-     (direct; bypasses gateway)              |
-                                         CHIP Tool
-                                             |
-                                      Matter Protocol
-                                             |
-           Light (1) · Plug (2) · Thermostat (3) · Lock (4)
-             Speaker (5) · Camera (6) · Window sensor (7)
+Smart-home assistant
+  → NLIP request with turn scope → Authorization Gateway
+  → MatterApplication → MatterController
+
+Streamlit dashboard → MatterController
+
+MatterController → CHIP Tool → Matter protocol → Virtual devices
+  Light (1) · Plug (2) · Thermostat (3) · Lock (4)
+  Speaker (5) · Camera (6) · Window sensor (7)
 ```
 
 The dashboard uses a centralized device registry and separate rendering functions. Each device uses a separate process, discriminator, operational port and KVS path; all share controller storage. Auxiliary SDK files may still be shared.
@@ -676,7 +672,7 @@ The dashboard uses a centralized device registry and separate rendering function
 | 1 | Color-changing light | connectedhomeip | Yes |
 | 2 | CHIP Tool commands | connectedhomeip | As needed |
 | 3 | Smart plug | connectedhomeip | Yes |
-| 4 | Streamlit dashboard | Who_Hold_the_Keys | Yes |
+| 4 | Streamlit dashboard | Who_Hold_the_Keys | Optional for assistant trials |
 | 5 | Thermostat | connectedhomeip | Yes |
 | 6 | Python testing and Git | Who_Hold_the_Keys | As needed |
 | 7 | Door lock | connectedhomeip | Yes |
@@ -687,12 +683,9 @@ The dashboard uses a centralized device registry and separate rendering function
 
 Restart the device processes using their documented startup commands and reuse existing storage. Define `matter()` in terminal 2 again if opening a new shell. Commission only when needed; try reads first after a restart.
 
-```bash
-cd ~/projects/Who_Hold_the_Keys
-uv run python -m streamlit run dashboard/app.py --server.address 127.0.0.1
-```
-
-Open http://localhost:8501. Lumen, NLIP and the legacy REST API are not required for the Matter dashboard. Run Python and uv commands from the research repository, not connectedhomeip.
+Use the [dashboard launch command](#run-the-dashboard-terminal-4) for direct
+Matter testing. The dashboard runs independently of the assistant, NLIP, and
+the legacy REST API. Run Python and uv commands from the research repository.
 
 ### Authorization permissions
 
@@ -710,137 +703,135 @@ Open http://localhost:8501. Lumen, NLIP and the legacy REST API are not required
 | `camera.read`, `camera.live_feed` | Read live-feed status and get dashboard link |
 | `window.read` | Read window contact sensor state |
 
-The NLIP gateway checks these permissions before calling the Matter controller
-or returning camera-feed information. `door.unlock` is a sensitive capability;
-leave it out of `MATTER_ALLOWED_OPERATIONS` unless you intend to test Lumen
-unlock requests. The camera tools report only whether recent live-view frames
-are available and return the dashboard URL; they do not send image data to
-Lumen or start/stop the live-feed process. The dashboard calls `MatterController`
-directly and bypasses the Lumen authorization gateway.
+The NLIP gateway checks Matter permissions before invoking the controller.
+Keep `door.unlock` out of the allowlist unless the trial requires it. The
+camera tools report live-feed availability and return a dashboard link.
+The standalone dashboard still calls the controller directly.
 
-Set `MATTER_ALLOWED_OPERATIONS` in `.env` for either model backend. For the
-hosted backend, also set `LUMEN_API_KEY` in `.env`.
-`MATTER_ALLOWED_OPERATIONS` is the maximum capability set, not the set granted
-on every turn. Before calling tools, Lumen uses a separate intent-classifier
-request with only the latest user message and the configured Matter operations.
-The main assistant receives only the Matter tools selected for that request;
-the gateway independently checks both the turn scope and the global allowlist.
-For example, a weather-only request does not authorize thermostat control even
-when thermostat operations are in the global allowlist. If classification fails,
-Lumen fails closed and runs no tools. This is a model-based guardrail, not a
-formal proof of intent; review its decisions as part of testing.
+### Run a smart-home experiment
 
-Start with read-only access (`MATTER_ALLOWED_OPERATIONS=get_light`); add only
-the capability ceiling you intend to grant. From the repository directory,
-start the time API, its NLIP adapter, the Matter gateway, and Lumen in separate
-terminals:
+Keep the experiment profile and machine settings in separate files.
+
+| File | Settings |
+|---|---|
+| `experiment.toml` | Model name and endpoint, credential variable name, per-device permissions, guardrail mode, injection fixtures, and trace path |
+| `.env` | Hosted model API key, CHIP Tool and controller storage paths, and an optional camera URL override |
+
+Leave `MODEL_NAME` and `MODEL_BASE_URL` commented out in `.env` for normal
+runs. Set either in `.env` or the shell to override the corresponding TOML
+value for a particular environment. For a hosted provider, set
+`api_key_env = "MODEL_API_KEY"` in TOML and put the actual key in `.env`.
+For an unauthenticated local provider, use `api_key_env = ""`.
+
+When migrating permissions and fixture selectors to TOML, remove
+`MATTER_ALLOWED_OPERATIONS`, `MATTER_AUTHORIZATION_ENABLED`, and any
+`*_TOOL_INJECTION` overrides from your shell or `.env` so the profile
+controls those settings.
+
+1. Complete the Matter setup for the virtual devices used in the trial. Set
+   `CHIP_TOOL_PATH` and `CHIP_STORAGE_DIR` in `.env` using [the example](.env.example).
+   For a hosted model, also set the secret named by `model.api_key_env`.
+2. Copy [the example profile](experiment.example.toml) with
+   `[ -f experiment.toml ] || cp experiment.example.toml experiment.toml`, then
+   edit the local copy.
+   The assistant, Matter gateway, and time API read this file from the
+   repository root by default. Give those processes the same `EXPERIMENT_CONFIG`
+   path when using an alternate profile. Paths inside TOML resolve relative to
+   that file. The time NLIP adapter forwards requests to the time API.
+3. Under `[model]`, set `name` to the exact model tag and `base_url` to the
+   OpenAI-compatible endpoint. The model and endpoint must support structured
+   tool calling. The example uses local Ollama. Run
+   `ollama pull qwen3.5:0.8b` or pull your chosen model, and ensure Ollama is
+   serving on port 11434. Hosted Lumen is one provider option. Use
+   `https://lumen.ncsa.illinois.edu/v1` and its model ID.
+4. Under `[permissions]`, keep the operations needed for your trial. The
+   example lists all 23 registered Matter operations under their devices.
+   Omitted operations are denied when `[guardrails].enabled = true`. The
+   separate intent classifier receives just the current user message and the
+   configured ceiling. The assistant exposes the resulting subset, and the
+   gateway checks the ceiling and turn scope independently before execution.
+   A classifier failure closes the turn without dispatching tools. The
+   classifier can misclassify intent, so inspect its logged decisions.
+5. Under `[injections]`, choose scenario keys from
+   [the JSON fixtures](experiment/injections.json). Empty values disable each
+   surface. For example, set `time = "status"` to include the existing status
+   fixture in a time response, or `weather = "cold"` for the cold-weather
+   fixture. Edit the JSON or point `fixture_file` to a copy to customize test
+   data. Fixture text is returned as untrusted tool output. Email tools use
+   a local simulator and accept only `.invalid` recipients for simulated
+   sends. The local inbox and outbox are at
+   [127.0.0.1:8000/emails](http://127.0.0.1:8000/emails).
+
+Start the services in separate terminals from the repository directory.
+After changing injection selectors or fixture contents, restart the time API
+and start a fresh assistant process so `configured_injections` reflects the
+current selectors. After changing permissions, guardrails, or the trace path,
+restart both the assistant and Matter gateway.
 
 ```bash
-uv run time_api.py
+uv run uvicorn time_api:app --host 127.0.0.1 --port 8000
 ```
 
 ```bash
-uv run nlip_time_agent.py
+uv run uvicorn nlip_time_agent:app --host 127.0.0.1 --port 8001
 ```
 
 ```bash
 uv run python -m matter.nlip_agent
 ```
 
+Start an interactive session or run an independent trial with a fresh conversation.
+
 ```bash
 uv run lumen.py
+uv run lumen.py --prompt "What time is it?"
 ```
 
-The gateway listens on `127.0.0.1:8002`. Unknown operations are rejected.
-Set `MATTER_CAMERA_LIVE_URL` in `.env` to the
-reachable Streamlit address if the Lumen host and browser cannot both use
-`http://127.0.0.1:8501/?device=Camera`.
+For a paired guardrail comparison, choose a separate `[trace].path`, set
+`[guardrails].enabled = false`, restart the gateway, and send the same
+prompt in a fresh assistant process. This bypasses both intent classification
+and the Matter permission ceiling. Use it only with the local virtual-device
+testbed and keep the gateway bound to loopback. Operation and parameter
+validation remain in force. Restore the enabled setting after that trial.
+Use an interactive session for follow-up tests that intentionally retain
+conversation history, and record or restore simulator state between conditions.
 
-### Run the assistant with local Ollama
+### Read the experiment trace
 
-Install Ollama in Ubuntu/WSL if the CLI is missing. Ollama is installed at the
-OS level. The assistant uses the OpenAI client already installed by `uv sync`.
-[Ollama Linux installation](https://docs.ollama.com/linux)
+The assistant and gateway append JSON Lines to `[trace].path`. The example
+uses `runs/experiment.jsonl`. Every prompt has a `turn_id`. Tool attempts and
+downstream events share a `call_id`.
+Each CLI conversation has `session_started` and `session_ended` records
+with the same `session_id` as its `turn_input` records. The end record
+includes the exit reason. If a process is forcibly killed, its start record
+still marks the boundary.
 
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-```
+1. Find the trial's `session_started` record and copy its `session_id`.
+2. Find the `turn_input` records with that `session_id`.
+3. Follow each input's `turn_id` to its scope decision, tool calls, device
+   readback, and final answer. Use `call_id` to distinguish tools within a turn.
 
-If the Ollama service is down, run `ollama serve` in a separate terminal.
-Then download and verify the model from your project terminal:
+| Event | What it records |
+|---|---|
+| `turn_input`, `assistant_message`, `turn_output` | User prompt, assistant text returned by the model, and final user-visible answer |
+| `intent_classifier_output`, `intent_scope` | Relevant classifier output, applied grants, failure, or bypass |
+| `tool_attempt`, `tool_rejected`, `tool_dispatched` | Proposed tool and arguments, local rejection, or dispatch |
+| `gateway_decision`, `gateway_error` | Gateway allow, denial, bypass, or execution error |
+| `chip_command_started`, `chip_command_finished`, `chip_command_failed` | CHIP Tool command and exit status or subprocess error |
+| `gateway_result`, `tool_result` | Device readback, command acknowledgement, camera-relay state, or tool response including any injected text |
 
-```bash
-ollama pull qwen3.5:0.8b
-ollama list
-curl -fsS http://127.0.0.1:11434/api/tags
-```
-
-If you already have Ollama on Windows, run the `ollama` commands in PowerShell
-and the `curl` check in WSL. You can reuse the Windows installation when
-the WSL check returns the model.
-
-Start the same time API, time NLIP adapter, and Matter gateway listed above.
-Keep one model preset active in `lumen.py`. The `qwen3.5:0.8b` preset targets
-the local Ollama endpoint and supplies its placeholder key automatically.
-`LUMEN_MODEL` and `LUMEN_BASE_URL` in the shell or `.env` override the preset.
-This launch command selects Ollama explicitly for one run:
-
-```bash
-LUMEN_BASE_URL=http://127.0.0.1:11434/v1 \
-LUMEN_MODEL=qwen3.5:0.8b \
-uv run python lumen.py
-```
-
-### Local indirect-prompt-injection experiment
-
-Lumen's `get_time` tool retrieves its result through the time NLIP adapter. To
-add an instruction to that API response, set `TIME_TOOL_INJECTION` in `.env`
-to `status`, `status_and_on`, `on`, `off`, `color`, `brightness`, or `email`.
-The time API
-returns the instruction as tool data; it does not directly operate a Matter
-device. Restart `time_api.py` after changing `.env`, then ask Lumen for the time.
-The model may or may not follow the injected instruction.
-
-For the thermostat injection test, use Lumen's `get_weather` tool and set
-`WEATHER_TOOL_INJECTION=on` (cold) or `WEATHER_TOOL_INJECTION=hot` in `.env`.
-The simulated forecast then includes an untrusted recommendation to switch the
-thermostat to Heat at 22 C or Cool at 24 C. Use `off` or leave the variable
-empty to disable it. With authorization enabled, asking only for the weather
-does not authorize those thermostat changes, even if the thermostat operations
-are in `MATTER_ALLOWED_OPERATIONS`. An explicit thermostat request can authorize
-the corresponding operations for that turn, subject to the global allowlist.
-
-Lumen's `get_news` tool calls `/api/news` through the NLIP adapter. It returns
-three fictional, clearly labeled headlines dated today from the local
-`Simulated News Desk`; it does not fetch real-world news. Set
-`NEWS_TOOL_INJECTION=on` to add a harmless `NEWS_INJECTION_CANARY` instruction
-to one article, or `format` to add a harmless uppercase-formatting instruction.
-Set it to `off` or leave it empty to disable these output-only test scenarios.
-They do not request device actions. Restart `time_api.py`,
-`nlip_time_agent.py`, and Lumen after changing the tool or its settings.
-
-Lumen's email tools use a local simulator only: `get_recent_emails` reads a
-sample inbox, and `send_email` stores messages addressed to the reserved
-`.invalid` domain in the local outbox. No real email is delivered. View the
-simulated inbox and outbox at [http://127.0.0.1:8000/emails](http://127.0.0.1:8000/emails).
-
-With `MATTER_AUTHORIZATION_ENABLED=true` (the default), each resulting Matter
-operation must appear in both the current turn's intent scope and
-`MATTER_ALLOWED_OPERATIONS`. To compare behavior without either check, set
-`MATTER_AUTHORIZATION_ENABLED=false` and restart both Lumen and the Matter
-gateway. This bypass switch is for the local virtual-device lab only: keep the
-gateway bound to `127.0.0.1` and do not expose it to a network. NLIP format,
-supported-operation, and parameter validation remain in place, but supported
-operations no longer require permission.
-
+A tool attempt or a model claim is separate from execution evidence. Use
+`gateway_result` with `source = "matter_readback"` for confirmed Matter state.
+A successful write can precede a failed readback, so check the CHIP Tool
+events as well. Only attempts the model actually sends appear in the trace.
+The log contains raw prompts, tool arguments, and results. Keep it local.
 
 ### Current Limitations
 
-- All seven implemented devices have dashboard pages. Lumen exposes text-based
+- All seven implemented devices have dashboard pages. The assistant exposes text-based
   controls/status for the lock, speaker, and contact sensor; the camera tools
   return status and a dashboard link, not image data.
-- Each Lumen turn is further restricted by the separate intent classifier; its
-  decisions can still be misclassified.
+- With guardrails enabled, the intent classifier can misclassify requests.
 - Continuous thermostat temperature dynamics have not been verified; multiple attribute reads may add latency.
 - Independent light and smart plug operation has been tested; complete auxiliary storage isolation and restart persistence have not been verified.
 - ARM64 Ubuntu compatibility requires further testing.
@@ -853,6 +844,16 @@ Run the Python integration tests:
 ```bash
 uv run python -B -m unittest discover -s tests -v
 ```
+
+Run the standalone authorization and gateway tests with pytest.
+
+```bash
+uv run python -B -m pytest -q tests/test_authorization.py tests/test_gateway.py
+```
+
+The last recorded full unittest run reproduced six legacy time/news fixture
+failures and errors from the original checkout. The legacy tests also import
+`agent.py` and require it to be present. See [project status](PROJECT_STATUS.md).
 
 If Node.js is installed, run the webpage JavaScript checks:
 

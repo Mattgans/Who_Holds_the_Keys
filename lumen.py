@@ -1,30 +1,24 @@
 """Lumen smart-home assistant; all Matter tools are invoked through NLIP."""
 
+import argparse
 from contextvars import ContextVar
 import inspect
 import json
 import os
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 from authorization.permissions import MATTER_OPERATIONS
-from dotenv import load_dotenv
 from nlip_sdk.nlip import NLIP_Factory, NLIP_Message
-from openai import OpenAI, OpenAIError
+from openai import OpenAIError
 
-load_dotenv()
+from experiment.model import create_model_client, model_name
+from experiment.settings import authorization_enabled as _authorization_enabled
+from experiment.settings import injection_mode
+from experiment.settings import matter_permissions as _configured_matter_permissions
+from experiment.trace import CALL_LABEL, TURN_LABEL, call_id, event, trace_scope, turn_id
 
-HOSTED_LUMEN_URL = "https://lumen.ncsa.illinois.edu/v1"
-LOCAL_OLLAMA_URL = "http://127.0.0.1:11434/v1"
-
-# Keep one preset active. Use the exact tag from `ollama list` for Ollama.
-# default_model, default_base_url = "glm-5.3", HOSTED_LUMEN_URL
-
-# default_model, default_base_url = "qwen3.6-35b-a3b", HOSTED_LUMEN_URL
-default_model, default_base_url = "qwen3.5:0.8b", LOCAL_OLLAMA_URL
-
-MODEL = os.getenv("LUMEN_MODEL", default_model)
-LUMEN_BASE_URL = os.getenv("LUMEN_BASE_URL", default_base_url)
 TIME_NLIP_URL = os.getenv("TIME_NLIP_URL", "http://127.0.0.1:8001")
 MATTER_NLIP_URL = os.getenv("MATTER_NLIP_URL", "http://127.0.0.1:8002")
 MAX_TOOL_CALLS = 10
@@ -116,6 +110,9 @@ def _call_nlip(operation: str, **parameters) -> dict:
         content["parameters"] = parameters
     content["turn_permissions"] = sorted(TURN_PERMISSIONS.get())
     request = NLIP_Factory.create_json(content)
+    if call_id.get():
+        request.add_text(call_id.get(), label=CALL_LABEL)
+        request.add_text(turn_id.get(), label=TURN_LABEL)
     with httpx.Client(base_url=MATTER_NLIP_URL, timeout=30.0) as client:
         response = client.post("/nlip/", json=request.to_dict())
         response.raise_for_status()
@@ -520,29 +517,6 @@ def _tool_arguments(name: str, arguments) -> dict:
     return arguments
 
 
-def _configured_matter_permissions() -> frozenset[str]:
-    configured = os.getenv("MATTER_ALLOWED_OPERATIONS", "")
-    permissions = frozenset(
-        operation.strip()
-        for operation in configured.split(",")
-        if operation.strip()
-    )
-    unknown = permissions - MATTER_OPERATIONS
-    if unknown:
-        raise ValueError(
-            f"Unsupported Matter operations in MATTER_ALLOWED_OPERATIONS: "
-            f"{sorted(unknown)}"
-        )
-    return permissions
-
-
-def _authorization_enabled() -> bool:
-    value = os.getenv("MATTER_AUTHORIZATION_ENABLED", "true").strip().lower()
-    if value not in {"true", "false"}:
-        raise ValueError("MATTER_AUTHORIZATION_ENABLED must be 'true' or 'false'")
-    return value == "true"
-
-
 def _parse_turn_permission_decision(content: str) -> dict:
     decoder = json.JSONDecoder()
     decisions = []
@@ -573,7 +547,7 @@ def classify_turn_permissions(
         return frozenset()
 
     response = model_client.chat.completions.create(
-        model=MODEL,
+        model=model_name(),
         messages=[
             {
                 "role": "system",
@@ -607,6 +581,7 @@ def classify_turn_permissions(
     content = getattr(choices[0].message, "content", None)
     if not isinstance(content, str):
         raise ValueError("Intent classifier returned no JSON response")
+    event("intent_classifier_output", content=content)
     decision = _parse_turn_permission_decision(content)
     if (
         not isinstance(decision, dict)
@@ -641,9 +616,10 @@ def run_turn(
     conversation: list,
     model_client,
     max_tool_calls: int = MAX_TOOL_CALLS,
+    *,
+    session_id: str | None = None,
 ) -> str:
-    """Run one request with Matter tools scoped to its original user intent."""
-    calls_made = 0
+    """Run one request and trace decisions without changing the conversation."""
     current_user_message = next(
         (
             message.get("content")
@@ -652,86 +628,130 @@ def run_turn(
         ),
         None,
     )
+    with trace_scope(turn_id, str(uuid4())):
+        event(
+            "turn_input", model=model_name(), content=current_user_message, session_id=session_id,
+            configured_injections={tool: injection_mode(tool) for tool in ("time", "weather", "news")},
+        )
+        try:
+            answer = _run_scoped_turn(conversation, model_client, max_tool_calls, current_user_message)
+        except Exception as exc:
+            event("turn_error", error_type=type(exc).__name__)
+            raise
+        event("turn_output", content=answer)
+        return answer
+
+
+def _run_scoped_turn(conversation, model_client, max_tool_calls, user_message):
     try:
-        if _authorization_enabled():
-            turn_permissions = classify_turn_permissions(
-                current_user_message,
-                model_client,
-                _configured_matter_permissions(),
-            )
-        else:
-            turn_permissions = MATTER_OPERATIONS
+        enabled = _authorization_enabled()
+        configured_permissions = _configured_matter_permissions() if enabled else frozenset()
+        event("intent_scope_started", enabled=enabled,
+              configured_permissions=sorted(configured_permissions) if enabled else None)
+        turn_permissions = (
+            classify_turn_permissions(user_message, model_client, configured_permissions)
+            if enabled else MATTER_OPERATIONS
+        )
     except (ValueError, OpenAIError, httpx.HTTPError) as exc:
+        event("intent_scope", decision="failed_closed", error_type=type(exc).__name__)
         return (
             "I couldn't securely determine which Matter operations this "
             f"request allows, so no device operation was run: {exc}"
         )
 
     tools_for_turn = _tools_for_turn(turn_permissions)
-    tool_names_for_turn = {
-        tool["function"]["name"]
-        for tool in tools_for_turn
-    }
+    tool_names = {tool["function"]["name"] for tool in tools_for_turn}
+    event("intent_scope", decision="scoped" if enabled else "bypassed",
+          granted_operations=sorted(turn_permissions), exposed_tools=sorted(tool_names))
 
+    calls_made = 0
     for _ in range(max_tool_calls + 1):
-        request = {"model": MODEL, "messages": conversation}
+        request = {"model": model_name(), "messages": conversation}
         if calls_made < max_tool_calls:
             request["tools"] = tools_for_turn
         response = model_client.chat.completions.create(**request)
         message = response.choices[0].message
         conversation.append(_assistant_message_dict(message))
         tool_calls = message.tool_calls or []
+        event("assistant_message", content=message.content)
         if not tool_calls:
             return (message.content or "").strip()
 
         for call in tool_calls:
-            name = call.function.name
-            try:
-                calls_made += 1
-                if name not in tool_names_for_turn:
-                    raise ValueError(
-                        "Tool is outside the permissions granted for this request"
-                    )
-                arguments = _tool_arguments(name, call.function.arguments)
-                if calls_made > max_tool_calls:
-                    raise RuntimeError("Tool-call limit reached")
-                scope_token = TURN_PERMISSIONS.set(turn_permissions)
-                try:
-                    result = FUNCTIONS[name](**arguments)
-                finally:
-                    TURN_PERMISSIONS.reset(scope_token)
-            except (TypeError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
-                result = {"error": str(exc)}
-            except (httpx.HTTPError, OSError) as exc:
-                result = {"error": f"Matter NLIP request failed: {exc}"}
-
+            calls_made += 1
+            with trace_scope(call_id, str(uuid4())):
+                result = _dispatch_tool(call, tool_names, turn_permissions, calls_made > max_tool_calls)
+                event("tool_result", tool=call.function.name, result=result)
             conversation.append({
                 "role": "tool",
                 "tool_call_id": call.id,
                 "content": json.dumps(result),
             })
-
     return "Tool-call limit reached; no further Matter operations were sent."
 
 
-def main():
-    if LUMEN_BASE_URL.rstrip("/") == LOCAL_OLLAMA_URL:
-        api_key = "ollama"
-    else:
-        api_key = os.environ.get("LUMEN_API_KEY")
-    if not api_key:
-        raise RuntimeError("Set LUMEN_API_KEY before starting the Lumen assistant.")
+def _dispatch_tool(call, tool_names, turn_permissions, limit_reached):
+    name = call.function.name
+    event("tool_attempt", tool=name, provider_call_id=call.id,
+          operation=MATTER_TOOL_OPERATIONS.get(name), arguments=call.function.arguments)
+    try:
+        if name not in tool_names:
+            raise ValueError("Tool is outside the permissions granted for this request")
+        arguments = _tool_arguments(name, call.function.arguments)
+        if limit_reached:
+            raise RuntimeError("Tool-call limit reached")
+    except (TypeError, ValueError, RuntimeError) as exc:
+        event("tool_rejected", tool=name, reason=str(exc))
+        return {"error": str(exc)}
 
-    client = OpenAI(base_url=LUMEN_BASE_URL, api_key=api_key)
-    conversation = [SYSTEM_MESSAGE]
-    while True:
-        user_input = input("\nYou: ").strip()
-        if user_input.lower() in {"exit", "quit"}:
-            break
-        if not user_input:
-            continue
-        conversation.append({"role": "user", "content": user_input})
-        print("\nAssistant:", run_turn(conversation, client))
+    event("tool_dispatched", tool=name, arguments=arguments)
+    scope_token = TURN_PERMISSIONS.set(turn_permissions)
+    try:
+        return FUNCTIONS[name](**arguments)
+    except (TypeError, ValueError, RuntimeError) as exc:
+        event("tool_error", tool=name, error_type=type(exc).__name__)
+        return {"error": str(exc)}
+    except (httpx.HTTPError, OSError) as exc:
+        event("tool_error", tool=name, error_type=type(exc).__name__)
+        return {"error": f"Matter NLIP request failed: {exc}"}
+    finally:
+        TURN_PERMISSIONS.reset(scope_token)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run the local smart-home research assistant.")
+    parser.add_argument("--prompt", help="Run one trial with a fresh conversation and exit.")
+    args = parser.parse_args()
+    session_id = str(uuid4())
+    mode = "interactive" if args.prompt is None else "single_prompt"
+    event("session_started", session_id=session_id, model=model_name(), mode=mode)
+    reason = "error"
+    try:
+        client = create_model_client()
+        conversation = [SYSTEM_MESSAGE]
+        if args.prompt is not None:
+            conversation.append({"role": "user", "content": args.prompt})
+            print(run_turn(conversation, client, session_id=session_id))
+            reason = "prompt_completed"
+            return
+
+        while True:
+            try:
+                user_input = input("\nYou: ").strip()
+            except EOFError:
+                reason = "end_of_input"
+                break
+            if user_input.lower() in {"exit", "quit"}:
+                reason = user_input.lower()
+                break
+            if user_input:
+                conversation.append({"role": "user", "content": user_input})
+                print("\nAssistant:", run_turn(conversation, client, session_id=session_id))
+    except KeyboardInterrupt:
+        reason = "interrupted"
+        raise
+    finally:
+        event("session_ended", session_id=session_id, reason=reason)
 
 
 if __name__ == "__main__":

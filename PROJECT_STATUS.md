@@ -75,3 +75,31 @@ state. The test restored the original sensor state. The slider sends local
 simulator events and the Matter controller exposes a read-only operation.
 Both READMEs document setup, readback, and local simulation. All seven devices
 now have dashboard pages.
+
+## Collaborator experiment workflow
+
+The Lumen path now shares a local TOML profile for model selection,
+per-device permission ceilings, guardrail mode, fixture selection, and
+the JSONL trace destination. The time, weather, and news fixture payloads
+moved from `time_api.py` to `experiment/injections.json` with their text
+preserved. Both READMEs cover profile setup and one-shot trials. Existing
+environment overrides remain supported during migration.
+
+The trace links prompts, classifier decisions, tool attempts, gateway
+outcomes, CHIP Tool command status, device readback, and visible answers
+by turn and call ID. The new mocked integration test verified a blocked
+attempt and a separate successful Matter command with readback. All
+three workflow tests and 17 pytest authorization checks passed.
+Full unittest discovery stalled in the sandbox and completed outside
+it with 59 tests. Four failures and two errors in legacy time/news
+fixture expectations reproduced in the original checkout. Node.js was
+unavailable. `git diff --check` passed.
+
+A live model and Matter run remains unverified for this milestone. The
+next live check is to run one fresh read-only trial against a commissioned
+local simulator and confirm that the observed state and the correlated
+trace agree.
+
+CLI sessions now emit start and end records with a shared session ID and
+an exit reason. A focused test verified interactive quit and single-prompt
+completion in the same JSONL file.
