@@ -8,6 +8,8 @@ import streamlit as st
 from matter.camera_live import PREVIEW_FPS, latest_camera_frame
 from matter.controller import MatterController
 
+DEVICE_REFRESH_SECONDS = 3
+
 
 # ==================================================
 # PAGE CONFIGURATION
@@ -85,7 +87,7 @@ def render_power_controls(controller, prefix):
         if st.button(
             "Turn On",
             key=f"{prefix}_on",
-            use_container_width=True,
+            width="stretch",
         ):
             controller.turn_on()
 
@@ -93,7 +95,7 @@ def render_power_controls(controller, prefix):
         if st.button(
             "Turn Off",
             key=f"{prefix}_off",
-            use_container_width=True,
+            width="stretch",
         ):
             controller.turn_off()
 
@@ -101,7 +103,7 @@ def render_power_controls(controller, prefix):
         st.button(
             "Refresh",
             key=f"{prefix}_refresh",
-            use_container_width=True,
+            width="stretch",
         )
 
 
@@ -191,7 +193,7 @@ def render_color_light():
             if st.button(
                 name,
                 key=f"light_color_{name}",
-                use_container_width=True,
+                width="stretch",
             ):
                 controller.set_color(*values)
 
@@ -505,7 +507,7 @@ def render_thermostat():
         st.button(
             "Refresh",
             key="thermostat_refresh",
-            use_container_width=True,
+            width="stretch",
         )
 
     # Read actual Matter attributes
@@ -531,7 +533,7 @@ def render_thermostat():
                     if state["mode"] == mode
                     else "secondary"
                 ),
-                use_container_width=True,
+                width="stretch",
             ):
                 controller.set_thermostat_mode(mode)
                 st.rerun()
@@ -986,6 +988,20 @@ DEVICE_RENDERERS = {
 }
 
 
+def render_device(device):
+    try:
+        DEVICE_RENDERERS[device]()
+    except Exception as error:
+        st.error(f"Unable to communicate with {device}.")
+        with st.expander("Error details"):
+            st.code(str(error))
+
+
+@st.fragment(run_every=DEVICE_REFRESH_SECONDS)
+def render_live_device(device):
+    render_device(device)
+
+
 # ==================================================
 # SIDEBAR NAVIGATION
 # ==================================================
@@ -1003,6 +1019,12 @@ device = st.sidebar.radio(
     "Select a device",
     device_names,
     index=selected_index,
+)
+auto_refresh = st.sidebar.toggle(
+    "Auto-refresh device state",
+    value=True,
+    key="auto_refresh_device_state",
+    help="Read the selected device every three seconds. Camera Live view refreshes separately.",
 )
 
 st.sidebar.divider()
@@ -1035,16 +1057,10 @@ for name, config in DEVICES.items():
 # RENDER SELECTED DEVICE
 # ==================================================
 
-try:
-    DEVICE_RENDERERS[device]()
-
-except Exception as error:
-    st.error(
-        f"Unable to communicate with {device}."
-    )
-
-    with st.expander("Error details"):
-        st.code(str(error))
+if auto_refresh and device != "Camera":
+    render_live_device(device)
+else:
+    render_device(device)
 
 
 # ==================================================

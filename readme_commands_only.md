@@ -309,7 +309,10 @@ http://localhost:8501
 
 Open **Camera → Snapshot** and click **Capture snapshot** to verify the synthetic feed.
 Open **Window contact sensor** and drag **Simulate window position** to test
-both Open and Closed. Use **Refresh** after changing the state from Terminal 2.
+both Open and Closed. Use the sidebar's **Auto-refresh device state** toggle to
+turn three-second polling on or off. **Refresh** is available for an immediate
+read. Camera Live view updates from the relay and Snapshot captures an image
+on request.
 
 ### Optional camera live view (Terminal 10)
 

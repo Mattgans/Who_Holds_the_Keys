@@ -103,3 +103,27 @@ trace agree.
 CLI sessions now emit start and end records with a shared session ID and
 an exit reason. A focused test verified interactive quit and single-prompt
 completion in the same JSONL file.
+
+## Dashboard automatic readback
+
+The active Matter device page now refreshes its readback every three seconds,
+and the manual Refresh controls remain available. Camera Live view keeps its
+five-frame-per-second fragment, and snapshots remain on demand. Both READMEs
+describe the refresh behavior.
+
+A loopback Streamlit instance with mocked devices confirmed that timer
+reruns refreshed the light, plug, thermostat, lock, speaker, and contact
+sensor. It also confirmed recovery after a simulated light read failure and
+verified the camera's separate timer. Mypy and all 15 authorization and
+gateway pytest checks passed. Full unittest discovery reported the existing
+missing legacy agent import and then timed out in a mocked workflow test
+under sandbox restrictions. Node.js was unavailable.
+
+The next live check is to change a simulator state from CHIP Tool while its
+dashboard page is open and confirm the update without pressing Refresh.
+
+The sidebar now has an Auto-refresh device state toggle, enabled by default.
+An isolated Streamlit run verified turning it off and back on, manual Refresh
+while off, and the separate camera timer. Mypy and the 15 authorization and
+gateway checks passed. Full unittest discovery again timed out in the sandbox,
+and Node.js was unavailable.

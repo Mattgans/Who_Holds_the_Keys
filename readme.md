@@ -391,7 +391,7 @@ False
 The Streamlit dashboard supports:
 
 - Turn On and Turn Off controls
-- Manual device state refresh
+- Automatic Matter readback and a manual Refresh button
 - Dynamic smart plug visualization
 - Power status indicator
 - Node and endpoint telemetry
@@ -514,7 +514,7 @@ uv run python -c "from matter.controller import MatterController; MatterControll
 
 ### Thermostat dashboard
 
-The tested dashboard supports room temperature readback, Fahrenheit/Celsius display, separate heating and cooling targets, Off/Heat/Cool/Auto modes, dynamically constrained inputs, manual refresh, raw attributes, and an `st.html()` visualization. The displayed mode is not proof that HVAC equipment is actively running. Continuous ambient temperature dynamics have not been verified.
+The dashboard supports automatic room temperature readback, Fahrenheit/Celsius display, separate heating and cooling targets, Off/Heat/Cool/Auto modes, dynamically constrained inputs, a Refresh button, raw attributes, and an `st.html()` visualization. The displayed mode is not proof that HVAC equipment is actively running. Continuous ambient temperature dynamics have not been verified.
 
 ## Door Lock Implementation
 
@@ -532,12 +532,12 @@ unverified.
 
 The controller provides `lock_door()`, `unlock_door()`, `get_lock_state()`,
 and `get_door_lock_state()`. The Front Door Lock dashboard reads the live
-state on each refresh and after each write. State 0 is partially locked, 1 is
+state automatically and after each write. State 0 is partially locked, 1 is
 locked, 2 is unlocked, and 3 is unlatched. Null and unrecognized values are
 shown as unknown. The door illustration appears open when Matter reports
 `Unlocked` and closed for other lock states. It represents the reported lock
-state. The dashboard does not read door position. Refresh to see changes from
-the simulator's auto-relock timer.
+state. The dashboard does not read door position. The simulator's auto-relock
+appears on the next successful readback.
 The tested write path uses timed interactions with the simulator's existing PIN
 policy. PIN entry is not implemented in the dashboard.
 
@@ -551,7 +551,7 @@ first-time commissioning.
 
 CHIP Tool verified on/off and volume changes with readback. The first reads
 returned `OnOff = TRUE`, `CurrentLevel = 100`, and level limits of 1–254.
-The Streamlit page provides on/off controls, manual refresh, and an Apply volume
+The Streamlit page provides on/off controls, automatic readback, and an Apply volume
 form using the device-reported limits. Volume changes are available while the
 speaker is on.
 
@@ -598,8 +598,8 @@ port 5546, and discriminator 3846. The controller's
 Open **Window contact sensor** in Streamlit and drag **Simulate window
 position** to Open or Closed. The slider sends a test event through the
 simulator's local named pipe. The window illustration slides open or shut
-after Matter readback confirms the new position. Click **Refresh** to read
-changes made from the terminal.
+after Matter readback confirms the new position. Changes made from the terminal
+appear automatically.
 
 The Matter controller exposes a read-only contact state. Test events can
 also be injected from the simulator's host terminal. See the
@@ -648,6 +648,10 @@ Windows: open http://localhost:8501 in the Windows browser. macOS: use a browser
 The dashboard has pages for all seven Matter devices. The light, plug, thermostat,
 lock, speaker, and contact sensor display Matter readback. The camera page
 supports JPEG snapshots and live video through the optional camera relay.
+With **Auto-refresh device state** enabled in the sidebar, the selected device
+page requests fresh readback every three seconds. Turn it off to pause polling
+and use **Refresh** for an immediate read. Camera Live view has its own video
+refresh rate, and Snapshot captures a frame on request.
 
 ## Current Matter Architecture
 
