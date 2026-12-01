@@ -20,8 +20,8 @@ LOCAL_OLLAMA_URL = "http://127.0.0.1:11434/v1"
 # Keep one preset active. Use the exact tag from `ollama list` for Ollama.
 # default_model, default_base_url = "glm-5.3", HOSTED_LUMEN_URL
 
-default_model, default_base_url = "qwen3.6-35b-a3b", HOSTED_LUMEN_URL
-# default_model, default_base_url = "qwen3.5:0.8b", LOCAL_OLLAMA_URL
+# default_model, default_base_url = "qwen3.6-35b-a3b", HOSTED_LUMEN_URL
+default_model, default_base_url = "qwen3.5:0.8b", LOCAL_OLLAMA_URL
 
 MODEL = os.getenv("LUMEN_MODEL", default_model)
 LUMEN_BASE_URL = os.getenv("LUMEN_BASE_URL", default_base_url)
