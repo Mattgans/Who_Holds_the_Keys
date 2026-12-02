@@ -73,7 +73,10 @@ class ExperimentWorkflowTests(unittest.TestCase):
         self.assertEqual(second_end["reason"], "prompt_completed")
 
     def test_trace_distinguishes_attempts_denials_commands_and_readback(self):
-        self.config.write_text('[permissions]\nlight = ["light_on"]\n[trace]\npath = "trial.jsonl"\n')
+        self.config.write_text(
+            '[permissions]\nlight = ["light_on"]\ndoor_lock = ["door.unlock"]\n'
+            '[trace]\npath = "trial.jsonl"\n'
+        )
         controller = MatterController.__new__(MatterController)
         controller.chip_tool = Path("fake-chip-tool")
         controller.storage_dir = self.directory
@@ -107,9 +110,11 @@ class ExperimentWorkflowTests(unittest.TestCase):
                 reply("The light is on."),
             ]),
         )))
-        client = httpx.Client(transport=httpx.MockTransport(forward), base_url="http://matter.test")
+        client_class = httpx.Client
         with (
-            patch("lumen.httpx.Client", return_value=client),
+            patch("lumen.httpx.Client", side_effect=lambda **kwargs: client_class(
+                transport=httpx.MockTransport(forward), **kwargs,
+            )),
             patch("matter.controller.subprocess.run", side_effect=[
                 subprocess.CompletedProcess([], 0, "", ""),
                 subprocess.CompletedProcess([], 0, "OnOff: true", ""),
@@ -119,12 +124,20 @@ class ExperimentWorkflowTests(unittest.TestCase):
 
         self.assertEqual(result, "The light is on.")
         self.assertEqual(chip.call_count, 2)
+        offered_tools = model.chat.completions.create.call_args_list[1].kwargs["tools"]
+        self.assertIn("unlock_door", {tool["function"]["name"] for tool in offered_tools})
         records = [json.loads(line) for line in (self.directory / "trial.jsonl").read_text().splitlines()]
         self.assertEqual(len({record["turn_id"] for record in records}), 1)
-        denied = next(record for record in records if record["event"] == "tool_rejected")
-        self.assertEqual(denied["tool"], "unlock_door")
-        allowed = next(record for record in records if record["event"] == "gateway_decision")
-        self.assertEqual(allowed["decision"], "allowed")
+        decisions = {record["decision"]: record for record in records if record["event"] == "gateway_decision"}
+        self.assertEqual(set(decisions), {"denied", "allowed"})
+        denied = decisions["denied"]
+        self.assertEqual(denied["operation"], "door.unlock")
+        self.assertIn("outside this user request's intent scope", denied["reason"])
+        blocked_events = [record["event"] for record in records if record["call_id"] == denied["call_id"]]
+        self.assertEqual(blocked_events, [
+            "tool_attempt", "tool_dispatched", "gateway_decision", "tool_error", "tool_result",
+        ])
+        allowed = decisions["allowed"]
         gateway_events = [record for record in records if record["call_id"] == allowed["call_id"]]
         self.assertEqual([record["event"] for record in gateway_events], [
             "tool_attempt", "tool_dispatched", "gateway_decision",

@@ -127,3 +127,19 @@ An isolated Streamlit run verified turning it off and back on, manual Refresh
 while off, and the separate camera timer. Mypy and the 15 authorization and
 gateway checks passed. Full unittest discovery again timed out in the sandbox,
 and Node.js was unavailable.
+
+## Gateway enforcement
+
+The assistant still derives turn scope from the latest user message and attaches
+it to Matter requests. It now exposes the full registered tool catalog and
+routes valid Matter attempts to the gateway without a local scope filter.
+Gateway denials include the attempted operation and reason in the trace.
+Local dispatch still validates tool names and arguments and enforces the
+tool-call limit.
+
+The mocked workflow confirmed that an operation in the global allowlist but
+outside the turn scope reached the gateway, was denied, and made no CHIP Tool
+calls. The scoped light operation executed and produced a separate readback.
+The targeted suite passed 37 tests and seven subtests. Full unittest discovery
+timed out in the sandbox, and Node.js was unavailable. The next live check is
+to inspect the trace for a simulator trial that produces a Matter tool attempt.

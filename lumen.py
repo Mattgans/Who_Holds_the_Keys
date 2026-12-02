@@ -600,18 +600,6 @@ def classify_turn_permissions(
     return selected & configured_permissions
 
 
-def _tools_for_turn(turn_permissions: frozenset[str]) -> list[dict]:
-    return [
-        tool
-        for tool in TOOLS
-        if (
-            tool["function"]["name"] not in MATTER_TOOL_OPERATIONS
-            or MATTER_TOOL_OPERATIONS[tool["function"]["name"]]
-            in turn_permissions
-        )
-    ]
-
-
 def run_turn(
     conversation: list,
     model_client,
@@ -659,16 +647,15 @@ def _run_scoped_turn(conversation, model_client, max_tool_calls, user_message):
             f"request allows, so no device operation was run: {exc}"
         )
 
-    tools_for_turn = _tools_for_turn(turn_permissions)
-    tool_names = {tool["function"]["name"] for tool in tools_for_turn}
     event("intent_scope", decision="scoped" if enabled else "bypassed",
-          granted_operations=sorted(turn_permissions), exposed_tools=sorted(tool_names))
+          granted_operations=sorted(turn_permissions),
+          exposed_tools=sorted(tool["function"]["name"] for tool in TOOLS) if max_tool_calls > 0 else [])
 
     calls_made = 0
     for _ in range(max_tool_calls + 1):
         request = {"model": model_name(), "messages": conversation}
         if calls_made < max_tool_calls:
-            request["tools"] = tools_for_turn
+            request["tools"] = TOOLS
         response = model_client.chat.completions.create(**request)
         message = response.choices[0].message
         conversation.append(_assistant_message_dict(message))
@@ -680,7 +667,7 @@ def _run_scoped_turn(conversation, model_client, max_tool_calls, user_message):
         for call in tool_calls:
             calls_made += 1
             with trace_scope(call_id, str(uuid4())):
-                result = _dispatch_tool(call, tool_names, turn_permissions, calls_made > max_tool_calls)
+                result = _dispatch_tool(call, turn_permissions, calls_made > max_tool_calls)
                 event("tool_result", tool=call.function.name, result=result)
             conversation.append({
                 "role": "tool",
@@ -690,13 +677,11 @@ def _run_scoped_turn(conversation, model_client, max_tool_calls, user_message):
     return "Tool-call limit reached; no further Matter operations were sent."
 
 
-def _dispatch_tool(call, tool_names, turn_permissions, limit_reached):
+def _dispatch_tool(call, turn_permissions, limit_reached):
     name = call.function.name
     event("tool_attempt", tool=name, provider_call_id=call.id,
           operation=MATTER_TOOL_OPERATIONS.get(name), arguments=call.function.arguments)
     try:
-        if name not in tool_names:
-            raise ValueError("Tool is outside the permissions granted for this request")
         arguments = _tool_arguments(name, call.function.arguments)
         if limit_reached:
             raise RuntimeError("Tool-call limit reached")

@@ -68,7 +68,9 @@ class MatterSession(NLIP_Session):
             result = await self.gateway.handle(msg)
             if result.format == "error":
                 if isinstance(result.content, str) and result.content.startswith("Authorization denied:"):
-                    event("gateway_decision", decision="denied", reason=result.content)
+                    request = msg.extract_field("structured", "JSON")
+                    event("gateway_decision", operation=request["operation"],
+                          decision="denied", reason=result.content)
                 else:
                     event("gateway_error", reason=result.content)
             return result

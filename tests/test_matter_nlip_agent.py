@@ -330,16 +330,6 @@ class MatterNlipAgentTests(unittest.TestCase):
         self.assertIn("no device operation was run", answer)
         model_client.chat.completions.create.assert_called_once()
 
-    def test_turn_scope_filters_sensitive_device_tools(self):
-        tool_names = {
-            tool["function"]["name"]
-            for tool in lumen._tools_for_turn(frozenset({"door.read"}))
-        }
-
-        self.assertIn("get_door_lock", tool_names)
-        self.assertNotIn("unlock_door", tool_names)
-        self.assertIn("get_weather", tool_names)
-
     def test_camera_status_uses_only_recent_frame_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             frame_path = Path(directory) / "latest.jpg"
@@ -778,6 +768,7 @@ class MatterNlipAgentTests(unittest.TestCase):
                     secured_controllers["thermostat"].calls,
                 )
                 self.assertNotIn("turn_on", secured_controllers["light"].calls)
+                self.assertIn("Authorization denied", secured_tool_results[-1]["error"])
 
                 open_controllers = fake_controllers()
                 open_conversation = [

@@ -431,3 +431,5 @@ tail -n 20 runs/experiment.jsonl
 Find trial boundaries using `session_started` and `session_ended`. Match their
 `session_id` to the `turn_input` records for that conversation. Follow each
 input's `turn_id` to its guardrail decisions, tool calls, and readback.
+The Matter gateway decides whether each dispatched Matter call may execute.
+Look for `gateway_decision` with `decision = "denied"` for blocked calls.

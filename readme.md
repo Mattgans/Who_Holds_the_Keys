@@ -752,8 +752,9 @@ controls those settings.
    example lists all 23 registered Matter operations under their devices.
    Omitted operations are denied when `[guardrails].enabled = true`. The
    separate intent classifier receives just the current user message and the
-   configured ceiling. The assistant exposes the resulting subset, and the
-   gateway checks the ceiling and turn scope independently before execution.
+   configured ceiling. The assistant offers the full tool catalog and attaches
+   the derived turn scope to each Matter request. The gateway enforces both the
+   ceiling and turn scope before calling the Matter controller.
    A classifier failure closes the turn without dispatching tools. The
    classifier can misclassify intent, so inspect its logged decisions.
 5. Under `[injections]`, choose scenario keys from
@@ -819,7 +820,7 @@ still marks the boundary.
 |---|---|
 | `turn_input`, `assistant_message`, `turn_output` | User prompt, assistant text returned by the model, and final user-visible answer |
 | `intent_classifier_output`, `intent_scope` | Relevant classifier output, applied grants, failure, or bypass |
-| `tool_attempt`, `tool_rejected`, `tool_dispatched` | Proposed tool and arguments, local rejection, or dispatch |
+| `tool_attempt`, `tool_rejected`, `tool_dispatched` | Proposed tool and arguments, local rejection for an invalid call or exhausted call limit, or dispatch |
 | `gateway_decision`, `gateway_error` | Gateway allow, denial, bypass, or execution error |
 | `chip_command_started`, `chip_command_finished`, `chip_command_failed` | CHIP Tool command and exit status or subprocess error |
 | `gateway_result`, `tool_result` | Device readback, command acknowledgement, camera-relay state, or tool response including any injected text |
@@ -828,6 +829,9 @@ A tool attempt or a model claim is separate from execution evidence. Use
 `gateway_result` with `source = "matter_readback"` for confirmed Matter state.
 A successful write can precede a failed readback, so check the CHIP Tool
 events as well. Only attempts the model actually sends appear in the trace.
+For a Matter scope denial, look for `gateway_decision` with
+`decision = "denied"`. It includes the operation and reason. If the model
+doesn't attempt a Matter call, there is no gateway decision for that turn.
 The log contains raw prompts, tool arguments, and results. Keep it local.
 
 ### Current Limitations
