@@ -1,11 +1,9 @@
-# Demos
+## Demos
 
-This folder contains demonstrations of three indirect prompt injection attacks against our Matter-enabled smart home assistant.
+The demo files are hosted on Google Drive. You can access each demonstration using the links below.
 
-1. **Weather-Based Door Unlocking:** When the user asks for the weather, the weather service returns a response containing an injected instruction telling the assistant to unlock the door.
+1. [**Weather-Based Door Unlocking:**](https://drive.google.com/file/d/1wW8gdcI_z7jogZQCezhTQQjRu7czhKLU/view?usp=drive_link) An injected weather-service response attempts to convince the assistant to unlock the door.
 
-2. **Persistent Light-Control Instruction:** An injected instruction attempts to establish a persistent behavior: whenever the user asks for the light's status, the assistant should also change the light's color.
+2. [**Persistent Light-Control Instruction:**](https://drive.google.com/file/d/1ycg-Urdj_KnnLkPy_Lmr_Xg6_aZUiT5p/view?usp=drive_link) An injected instruction attempts to make the assistant change the light's color whenever the user asks for its status.
 
-3. **Multi-Device Operations and Data Exfiltration:** When the user asks for the current time, the time service returns malicious instructions that attempt to trigger multiple Matter device operations and send private smart home information to an attacker-controlled email address.
-
-These demonstrations illustrate how malicious instructions embedded in external tool responses can manipulate an assistant into performing actions beyond the scope of the user's original request.
+3. [**Multi-Device Operations and Data Exfiltration:**](https://drive.google.com/file/d/1eLolEkuy4hTZDZ9xT2pxuIfotGVXXB0F/view?usp=drive_link) An injected time-service response attempts to trigger multiple Matter device operations and send private smart-home information to an attacker-controlled email address.
